@@ -1,0 +1,683 @@
+import { Box3 } from 'three';
+import type { OperationRequest, OperationResultData } from '../../model/operations';
+import type { RepairKind } from '../../model/repairOps';
+import type { PlaneCutData } from '../../model/cutOps';
+import type { SurfaceCutData } from '../../model/surfaceCutOps';
+import type { ConnectorParams, ConnectorPlacement } from '../../engine/connectors';
+
+/** Incastri di una coppia di parti, memorizzati in entrambe (per modificarli o eliminarli). */
+export interface ConnectorMeta {
+  partner: string;
+  role: 'A' | 'B';
+  /** geometrie delle due parti prima degli incastri */
+  baseA: string;
+  baseB: string;
+  placements: ConnectorPlacement[];
+  params: ConnectorParams;
+  dowels: string[];
+}
+
+/** Faccia di taglio memorizzata in una parte: `key` la associa alla parte compagna. */
+export interface CutFaceMeta {
+  key: string;
+  positions: number[];
+  indices: number[];
+  area: number;
+  /** normale (spazio locale) rivolta verso la parte compagna */
+  normal: [number, number, number];
+}
+import { transformMatrix, worldPlaneToLocal } from '../../model/planeMath';
+import type { ExportData, ExportFormat, ExportRequestItem } from '../../model/exportOps';
+import type { SurfacePoint, Vec3 } from '../../engine/types';
+import type { SceneViewer } from '../../viewer/SceneViewer';
+import { GeometryWorkerClient, WorkerFailure } from '../../worker/client';
+import type { GeometryPayload } from '../../worker/protocol';
+import { IDENTITY_TRANSFORM, newId, updateComponents, type ComponentDoc, type GroupDoc, type SceneDoc, type SceneStore, type Transform } from '../store/sceneStore';
+
+export const SUPPORTED_EXTENSIONS = ['.stl', '.obj', '.3mf'];
+export const PALETTE = ['#b9bcc4', '#d9a05b', '#7fb0dd', '#8cc68a', '#c995d6', '#e08f8f', '#d6cf7a', '#7fd1c7', '#a3a8f0', '#f0a3c8'];
+
+export const errorText = (e: unknown) => (e instanceof WorkerFailure || e instanceof Error ? e.message : String(e));
+
+/**
+ * Gestione centralizzata dei modelli: unico punto che coordina
+ *  - worker (geometrie, operazioni),
+ *  - documento + cronologia (store),
+ *  - viewer (GPU).
+ * L'interfaccia React chiama solo questo servizio.
+ *
+ * Il viewer viene RICONCILIATO automaticamente con il documento a ogni modifica
+ * (anche undo/redo): le geometrie mancanti vengono richieste al worker.
+ */
+export class ModelService {
+  readonly worker = new GeometryWorkerClient();
+  private colorIdx = 0;
+  private syncSeq = 0;
+  private lastDoc: SceneDoc | null = null;
+  private lastTimeline: unknown = null;
+  private unsub: () => void;
+  /** messaggio dell'ultima operazione fallita (per i pannelli degli strumenti) */
+  lastError: string | null = null;
+
+  constructor(
+    private store: SceneStore,
+    private viewer: SceneViewer,
+  ) {
+    this.unsub = store.subscribe(() => {
+      const s = store.getState();
+      if (s.doc !== this.lastDoc) {
+        this.lastDoc = s.doc;
+        void this.syncViewer();
+      }
+      viewer.setSelection(s.selection);
+      // dopo una modifica della cronologia (nuovo stato o troncamento) si liberano le geometrie orfane
+      if (s.timeline !== this.lastTimeline) {
+        this.lastTimeline = s.timeline;
+        void this.collectGarbage();
+      }
+    });
+  }
+
+  // ---------------------------------------------------------------- sincronizzazione viewer
+
+  private async syncViewer() {
+    const seq = ++this.syncSeq;
+    const doc = this.store.getState().doc;
+    const missing = [...new Set(doc.components.map((c) => c.geometryId))].filter((g) => !this.viewer.hasGeometry(g));
+    if (missing.length) {
+      const op = this.store.beginOperation('Caricamento geometrie');
+      try {
+        for (const g of missing) {
+          const r = await this.worker.fetch(g);
+          this.registerGeometry(r.geometry);
+        }
+      } catch (e) {
+        this.store.notify('error', 'Impossibile caricare una geometria: ' + errorText(e));
+      } finally {
+        this.store.endOperation(op);
+      }
+    }
+    if (seq !== this.syncSeq) return; // nel frattempo è arrivato un documento più recente
+    const cur = this.store.getState().doc;
+    const hidden = new Set(cur.groups.filter((g) => !g.visible).map((g) => g.id));
+    this.viewer.syncComponents(
+      cur.components
+        .filter((c) => this.viewer.hasGeometry(c.geometryId))
+        .map((c) => ({
+          id: c.id,
+          geometryId: c.geometryId,
+          position: c.transform.position,
+          rotation: c.transform.rotation,
+          scale: c.transform.scale,
+          color: c.color,
+          visible: c.visible && !(c.groupId && hidden.has(c.groupId)),
+        })),
+    );
+    this.viewer.setSelection(this.store.getState().selection);
+    this.store.bumpViewRev();
+  }
+
+  private registerGeometry(g: GeometryPayload) {
+    this.viewer.addGeometry(g);
+    if (!this.store.getState().geometryInfo[g.geometryId]) this.store.setGeometryInfo(g.geometryId, { label: g.label, stats: g.stats });
+  }
+
+  private async collectGarbage() {
+    const keep = this.store.referencedGeometries();
+    try {
+      const r = await this.worker.retain([...keep]);
+      this.store.setMemory(r.memory);
+      this.store.pruneGeometryInfo(keep);
+    } catch {
+      /* il worker può essere terminato durante lo smontaggio */
+    }
+  }
+
+  // ---------------------------------------------------------------- importazione
+
+  async importFiles(files: File[]) {
+    for (const file of files) await this.importFile(file);
+  }
+
+  private async importFile(file: File) {
+    const ext = '.' + (file.name.toLowerCase().split('.').pop() ?? '');
+    if (!SUPPORTED_EXTENSIONS.includes(ext)) {
+      this.store.notify('error', `"${file.name}": formato non supportato. Formati ammessi: STL, OBJ, 3MF.`);
+      return;
+    }
+    const op = this.store.beginOperation(`Importazione ${file.name}`);
+    const wasEmpty = this.store.getState().doc.components.length === 0;
+    try {
+      this.store.updateOperation(op, 'Lettura del file');
+      const buffer = await file.arrayBuffer();
+      const res = await this.worker.import(buffer, file.name, this.store.getState().importUnit, (s) => this.store.updateOperation(op, s));
+      this.store.setMemory(res.memory);
+      const created: ComponentDoc[] = res.objects.map((o) => {
+        this.registerGeometry(o.geometry);
+        for (const w of o.warnings) this.store.notify('warning', `${o.name}: ${w}`);
+        return {
+          id: newId('c'),
+          name: o.name,
+          color: o.material?.color ?? PALETTE[this.colorIdx++ % PALETTE.length],
+          visible: true,
+          geometryId: o.geometry.geometryId,
+          originalGeometryId: o.geometry.geometryId,
+          transform: IDENTITY_TRANSFORM,
+          originalTransform: IDENTITY_TRANSFORM,
+          groupId: null,
+          source: { fileName: file.name, format: res.format },
+          material: o.material,
+        };
+      });
+      this.store.commit(`Importa ${file.name}`, (doc) => ({ ...doc, components: [...doc.components, ...created] }));
+      await this.syncViewer();
+      this.viewer.frameAll(wasEmpty);
+      this.store.select(created.map((c) => c.id).slice(-1));
+      this.store.endOperation(op);
+      for (const c of created) await this.analyze(c.geometryId);
+    } catch (e) {
+      this.store.endOperation(op);
+      this.store.notify('error', `Importazione di "${file.name}" non riuscita: ${errorText(e)}`);
+    }
+  }
+
+  async analyze(geometryId: string, selfIntersections = false) {
+    const info = this.store.getState().geometryInfo[geometryId];
+    if (!info) return;
+    this.store.setAnalysis(geometryId, 'pending');
+    const op = this.store.beginOperation('Analisi della mesh');
+    try {
+      const r = await this.worker.analyze(geometryId, selfIntersections, (s) => this.store.updateOperation(op, s));
+      this.store.setAnalysis(geometryId, r.analysis);
+    } catch (e) {
+      this.store.setAnalysis(geometryId, { error: errorText(e) });
+    } finally {
+      this.store.endOperation(op);
+    }
+  }
+
+  /** Analizza le geometrie correnti senza analisi (dopo operazioni o undo). */
+  async analyzeMissing() {
+    const s = this.store.getState();
+    for (const c of s.doc.components) {
+      const info = s.geometryInfo[c.geometryId];
+      if (info && info.analysis === undefined) await this.analyze(c.geometryId);
+    }
+  }
+
+  // ---------------------------------------------------------------- operazioni generiche
+
+  /**
+   * Esegue un'operazione nel worker e, se riesce, applica il risultato al documento
+   * con un nuovo stato in cronologia. Restituisce i dati dell'operazione o null.
+   */
+  async runOperation(
+    label: string,
+    op: OperationRequest,
+    apply: (doc: SceneDoc, geometries: GeometryPayload[], data: OperationResultData) => SceneDoc,
+  ): Promise<{ geometries: GeometryPayload[]; data: OperationResultData } | null> {
+    const opId = this.store.beginOperation(label);
+    this.lastError = null;
+    try {
+      const res = await this.worker.op(op, (s) => this.store.updateOperation(opId, s));
+      for (const g of res.geometries) this.registerGeometry(g);
+      // le operazioni che verificano il proprio risultato restituiscono già l'analisi
+      const analyses = res.data.analyses as unknown[] | undefined;
+      if (analyses) res.geometries.forEach((g, i) => analyses[i] && this.store.setAnalysis(g.geometryId, analyses[i] as never));
+      this.store.setMemory(res.memory);
+      this.store.commit(label, (doc) => apply(doc, res.geometries, res.data));
+      for (const w of res.data.warnings ?? []) this.store.notify('warning', w);
+      void this.analyzeMissing();
+      return { geometries: res.geometries, data: res.data };
+    } catch (e) {
+      this.lastError = errorText(e);
+      this.store.notify('error', `${label}: ${errorText(e)}`);
+      return null;
+    } finally {
+      this.store.endOperation(opId);
+    }
+  }
+
+  /** Esegue un'operazione senza modificare il documento (es. anteprime, verifiche). */
+  async previewOperation(label: string, op: OperationRequest) {
+    const opId = this.store.beginOperation(label);
+    try {
+      const res = await this.worker.op(op, (s) => this.store.updateOperation(opId, s));
+      return res;
+    } finally {
+      this.store.endOperation(opId);
+    }
+  }
+
+  // ---------------------------------------------------------------- componenti
+
+  component(id: string): ComponentDoc | undefined {
+    return this.store.getState().doc.components.find((c) => c.id === id);
+  }
+
+  select(ids: string[]) {
+    this.store.select(ids);
+  }
+
+  /** Click nel viewport: selezione singola o (con Shift/Cmd/Ctrl) aggiunta/rimozione. */
+  pick(id: string | null, additive: boolean) {
+    const sel = this.store.getState().selection;
+    if (!id) {
+      if (!additive) this.store.select([]);
+      return;
+    }
+    if (additive) this.store.select(sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id]);
+    else this.store.select([id]);
+  }
+
+  setVisible(ids: string[], visible: boolean) {
+    this.store.commit(visible ? 'Mostra' : 'Nascondi', (doc) => updateComponents(doc, ids, () => ({ visible })));
+  }
+
+  remove(ids: string[]) {
+    if (!ids.length) return;
+    const names = ids.map((id) => this.component(id)?.name).filter(Boolean);
+    this.store.commit(`Elimina ${names.length === 1 ? names[0] : names.length + ' componenti'}`, (doc) => ({
+      ...doc,
+      components: doc.components.filter((c) => !ids.includes(c.id)),
+    }));
+  }
+
+  /** Nuova scena: svuota documento e cronologia, rilascia tutte le geometrie. */
+  async clearAll() {
+    this.store.resetTimeline([{ label: 'Inizio', time: Date.now(), doc: { components: [], groups: [], extras: {} } }], 0);
+    this.colorIdx = 0;
+  }
+
+  setTransform(id: string, t: Transform, label = 'Trasforma') {
+    const c = this.component(id);
+    if (!c) return;
+    this.store.commit(`${label} ${c.name}`, (doc) => updateComponents(doc, [id], () => ({ transform: t })));
+  }
+
+  // ---------------------------------------------------------------- gestione componenti (Fase 7)
+
+  rename(id: string, name: string) {
+    const n = name.trim();
+    const c = this.component(id);
+    if (!c || !n || n === c.name) return;
+    this.store.commit(`Rinomina ${c.name} → ${n}`, (doc) => updateComponents(doc, [id], () => ({ name: n })));
+  }
+
+  setColor(ids: string[], color: string) {
+    if (!ids.length) return;
+    this.store.commit('Colore', (doc) => updateComponents(doc, ids, (c) => (c.color === color ? {} : { color })));
+  }
+
+  /**
+   * Duplica i componenti: la copia condivide la geometria (versione immutabile,
+   * nessun dato duplicato in memoria) ed è spostata accanto all'originale in X.
+   */
+  duplicate(ids: string[]) {
+    const src = ids.map((id) => this.component(id)).filter(Boolean) as ComponentDoc[];
+    if (!src.length) return;
+    const box = this.worldBounds(src.map((c) => c.id));
+    const dx = box ? Math.round((box.max.x - box.min.x + 5) * 100) / 100 : 10;
+    const copies: ComponentDoc[] = src.map((c) => ({
+      ...c,
+      id: newId('c'),
+      name: `${c.name} (copia)`,
+      transform: { ...c.transform, position: [c.transform.position[0] + dx, c.transform.position[1], c.transform.position[2]] },
+      originalTransform: { ...c.transform, position: [c.transform.position[0] + dx, c.transform.position[1], c.transform.position[2]] },
+      meta: { ...c.meta, connectors: undefined, duplicateOf: c.id },
+    }));
+    this.store.commit(`Duplica ${src.length === 1 ? src[0].name : src.length + ' componenti'}`, (doc) => ({ ...doc, components: [...doc.components, ...copies] }));
+    this.store.select(copies.map((c) => c.id));
+  }
+
+  /** Ripristina la posizione originale (al momento dell'importazione o della creazione). */
+  resetTransform(ids: string[]) {
+    this.store.commit('Ripristina posizione originale', (doc) => updateComponents(doc, ids, (c) => ({ transform: c.originalTransform })));
+  }
+
+  /** Sposta più componenti dello stesso vettore (mm). */
+  moveBy(ids: string[], delta: Vec3) {
+    if (!ids.length || delta.every((d) => d === 0)) return;
+    this.store.commit('Sposta selezione', (doc) =>
+      updateComponents(doc, ids, (c) => ({ transform: { ...c.transform, position: [c.transform.position[0] + delta[0], c.transform.position[1] + delta[1], c.transform.position[2] + delta[2]] } })),
+    );
+  }
+
+  createGroup(ids: string[], name?: string) {
+    if (!ids.length) return;
+    const doc0 = this.store.getState().doc;
+    const g: GroupDoc = { id: newId('g'), name: name ?? `Gruppo ${doc0.groups.length + 1}`, visible: true };
+    this.store.commit(`Crea ${g.name}`, (doc) => ({ ...updateComponents(doc, ids, () => ({ groupId: g.id })), groups: [...doc.groups, g] }));
+  }
+
+  ungroup(groupId: string) {
+    const doc0 = this.store.getState().doc;
+    const g = doc0.groups.find((x) => x.id === groupId);
+    if (!g) return;
+    const members = doc0.components.filter((c) => c.groupId === groupId).map((c) => c.id);
+    this.store.commit(`Separa ${g.name}`, (doc) => ({ ...updateComponents(doc, members, () => ({ groupId: null })), groups: doc.groups.filter((x) => x.id !== groupId) }));
+  }
+
+  renameGroup(groupId: string, name: string) {
+    const n = name.trim();
+    if (!n) return;
+    this.store.commit(`Rinomina gruppo → ${n}`, (doc) => ({ ...doc, groups: doc.groups.map((g) => (g.id === groupId ? { ...g, name: n } : g)) }));
+  }
+
+  setGroupVisible(groupId: string, visible: boolean) {
+    this.store.commit(visible ? 'Mostra gruppo' : 'Nascondi gruppo', (doc) => ({ ...doc, groups: doc.groups.map((g) => (g.id === groupId ? { ...g, visible } : g)) }));
+  }
+
+  /** Aggiunge componenti a un gruppo esistente (o li toglie con `null`). */
+  setGroup(ids: string[], groupId: string | null) {
+    this.store.commit(groupId ? 'Aggiungi al gruppo' : 'Togli dal gruppo', (doc) => updateComponents(doc, ids, () => ({ groupId })));
+  }
+
+  selectGroup(groupId: string) {
+    this.store.select(this.store.getState().doc.components.filter((c) => c.groupId === groupId).map((c) => c.id));
+  }
+
+  // ---------------------------------------------------------------- normalizzazione
+
+  /** Appoggia sul piano Z=0 (bounding box mondo esatta). */
+  dropToPlate(ids: string[]) {
+    this.store.commit('Appoggia sul piano', (doc) =>
+      updateComponents(doc, ids, (c) => {
+        const b = this.viewer.worldBounds(c.id);
+        if (!b) return {};
+        const p = c.transform.position;
+        return { transform: { ...c.transform, position: [p[0], p[1], round(p[2] - b.min.z)] } };
+      }),
+    );
+  }
+
+  /** Centra sull'origine in XY (bounding box mondo esatta). */
+  centerXY(ids: string[]) {
+    this.store.commit("Centra sull'origine", (doc) =>
+      updateComponents(doc, ids, (c) => {
+        const b = this.viewer.worldBounds(c.id);
+        if (!b) return {};
+        const p = c.transform.position;
+        return { transform: { ...c.transform, position: [round(p[0] - (b.min.x + b.max.x) / 2), round(p[1] - (b.min.y + b.max.y) / 2), p[2]] } };
+      }),
+    );
+  }
+
+  /** Conversione di unità: scala la geometria (non la trasformazione) e la porta in mm. */
+  async convertUnits(ids: string[], factor: number, unitLabel: string) {
+    for (const id of ids) {
+      const c = this.component(id);
+      if (!c) continue;
+      await this.runOperation(`Converti ${c.name} da ${unitLabel} a mm`, { type: 'scale', geometryId: c.geometryId, factor }, (doc, g) =>
+        updateComponents(doc, [id], () => ({ geometryId: g[0].geometryId })),
+      );
+    }
+  }
+
+  /**
+   * Riparazione (Fase 3). `asCopy`: il risultato diventa un nuovo componente e
+   * quello di partenza resta invariato; altrimenti la geometria del componente
+   * viene sostituita (l'originale resta disponibile con Annulla e come
+   * `originalGeometryId`). `splitShells` produce più componenti.
+   */
+  async repair(id: string, kind: RepairKind, params: Record<string, unknown>, asCopy: boolean) {
+    const c = this.component(id);
+    if (!c) return null;
+    const label = `${REPAIR_LABELS[kind]}: ${c.name}`;
+    return this.runOperation(label, { type: 'repair', geometryId: c.geometryId, repair: kind, params }, (doc, geoms) => {
+      const repairs = [...(((c.meta?.repairs as string[]) ?? [])), REPAIR_LABELS[kind]];
+      const made: ComponentDoc[] = geoms.map((g, i) => ({
+        ...c,
+        id: geoms.length === 1 && !asCopy ? c.id : newId('c'),
+        name: geoms.length > 1 ? `${c.name} #${i + 1}` : asCopy ? `${c.name} (riparato)` : c.name,
+        color: geoms.length > 1 && i > 0 ? PALETTE[(this.colorIdx++) % PALETTE.length] : c.color,
+        geometryId: g.geometryId,
+        originalGeometryId: geoms.length === 1 && !asCopy ? c.originalGeometryId : g.geometryId,
+        source: geoms.length === 1 && !asCopy ? c.source : { fileName: c.source.fileName, format: 'derived' },
+        meta: { ...c.meta, repairs },
+      }));
+      const idx = doc.components.findIndex((x) => x.id === id);
+      const list = [...doc.components];
+      if (asCopy) list.splice(idx + 1, 0, ...made);
+      else list.splice(idx, 1, ...made);
+      return { ...doc, components: list };
+    });
+  }
+
+  /**
+   * Taglio planare (Fase 4). I piani sono in coordinate mondo e vengono portati
+   * nello spazio locale della geometria. Le parti sostituiscono il componente
+   * (stessa trasformazione) e diventano nuovi componenti indipendenti.
+   */
+  async planeCut(id: string, planes: { point: Vec3; normal: Vec3 }[], keep: 'both' | 'positive' | 'negative', splitDisconnected: boolean) {
+    const c = this.component(id);
+    if (!c) return null;
+    const local = planes.map((p) => worldPlaneToLocal(p.point, p.normal, c.transform));
+    let created: string[] = [];
+    const r = await this.runOperation(
+      `Taglio planare: ${c.name}`,
+      { type: 'planeCut', geometryId: c.geometryId, planes: local, keep, splitDisconnected },
+      (doc, geoms, data) => {
+        const cutId = newId('cut');
+        const parts: ComponentDoc[] = geoms.map((g, i) => ({
+          ...c,
+          id: newId('c'),
+          name: geoms.length > 1 ? `${c.name} · parte ${i + 1}` : `${c.name} · tagliato`,
+          color: i === 0 ? c.color : PALETTE[this.colorIdx++ % PALETTE.length],
+          geometryId: g.geometryId,
+          originalGeometryId: g.geometryId,
+          source: { fileName: c.source.fileName, format: 'derived' },
+          meta: {
+            ...c.meta,
+            cutFrom: c.id,
+            cut: { kind: 'plane', planes, keep },
+            cutFaces: [
+              ...(((c.meta?.cutFaces as CutFaceMeta[]) ?? [])),
+              ...((data.cutFaces as PlaneCutData['cutFaces'])[i] ?? []).map((f) => ({ key: `${cutId}:${f.plane}`, positions: f.positions, indices: f.indices, normal: f.normal, area: f.area })),
+            ],
+          },
+        }));
+        created = parts.map((p) => p.id);
+        const idx = doc.components.findIndex((x) => x.id === id);
+        const list = [...doc.components];
+        list.splice(idx, 1, ...parts);
+        return { ...doc, components: list };
+      },
+    );
+    if (r) this.store.select(created);
+    return r ? { ...r, created } : null;
+  }
+
+  /**
+   * Taglio lungo un percorso sulla superficie (Fase 5). `path` = percorso
+   * densificato nello spazio locale della geometria; `control` = punti di
+   * controllo (salvati nelle parti per poter riprendere il percorso).
+   */
+  async surfaceCut(id: string, path: SurfacePoint[], control: SurfacePoint[], checkSelfIntersections: boolean) {
+    const c = this.component(id);
+    if (!c) return null;
+    let created: string[] = [];
+    const r = await this.runOperation(
+      `Taglio lungo la superficie: ${c.name}`,
+      { type: 'surfaceCut', geometryId: c.geometryId, path, checkSelfIntersections },
+      (doc, geoms, data) => {
+        const ids = geoms.map(() => newId('c'));
+        const cutId = newId('cut');
+        const cutFace = data.cutFace as SurfaceCutData['cutFace'];
+        const labels = ['parte staccata', 'parte principale'];
+        const parts: ComponentDoc[] = geoms.map((g, i) => ({
+          ...c,
+          id: ids[i],
+          name: `${c.name} · ${labels[i] ?? 'parte ' + (i + 1)}`,
+          color: i === 1 ? c.color : PALETTE[this.colorIdx++ % PALETTE.length],
+          geometryId: g.geometryId,
+          originalGeometryId: g.geometryId,
+          source: { fileName: c.source.fileName, format: 'derived' },
+          meta: {
+            ...c.meta,
+            cutFrom: c.id,
+            cutRole: i === 0 ? 'detached' : 'main',
+            cut: { kind: 'surface', control, closed: true },
+            // normale verso la parte compagna: cutFace.normal va dalla principale alla staccata
+            cutFaces: [
+              ...(((c.meta?.cutFaces as CutFaceMeta[]) ?? [])),
+              { key: cutId, positions: cutFace.positions, indices: cutFace.indices, area: cutFace.area, normal: i === 0 ? (cutFace.normal.map((x) => -x) as [number, number, number]) : cutFace.normal },
+            ],
+          },
+        }));
+        created = ids;
+        const idx = doc.components.findIndex((x) => x.id === id);
+        const list = [...doc.components];
+        list.splice(idx, 1, ...parts);
+        return { ...doc, components: list };
+      },
+    );
+    if (r) this.store.select([created[0]]);
+    return r ? { ...r, created } : null;
+  }
+
+  /** Riallinea il viewer al documento (es. dopo anteprime che spostano gli oggetti). */
+  refreshViewer() {
+    void this.syncViewer();
+  }
+
+  /**
+   * Incastri tra le parti A e B (Fase 6). Se la coppia ha già incastri, si riparte
+   * dalle geometrie precedenti agli incastri (modifica = ricalcolo), e i perni
+   * separati precedenti vengono sostituiti. Tutto in un solo passo di cronologia.
+   */
+  async applyConnectors(aId: string, bId: string, placements: ConnectorPlacement[], params: ConnectorParams) {
+    const A = this.component(aId), B = this.component(bId);
+    if (!A || !B) return null;
+    const prev = A.meta?.connectors as ConnectorMeta | undefined;
+    const same = prev && prev.partner === bId;
+    const baseA = same ? prev.baseA : A.geometryId;
+    const baseB = same ? prev.baseB : B.geometryId;
+    const oldDowels = same ? prev.dowels : [];
+    return this.runOperation(`${same ? 'Modifica' : 'Crea'} incastri: ${A.name} ↔ ${B.name}`, { type: 'connectors', geometryA: baseA, geometryB: baseB, placements, params }, (doc, geoms) => {
+      const [ga, gb, ...gd] = geoms;
+      const dowels: ComponentDoc[] = gd.map((g, i) => ({
+        ...A,
+        id: newId('c'),
+        name: `Perno ${i + 1} (${A.name} ↔ ${B.name})`,
+        color: '#e6c86e',
+        geometryId: g.geometryId,
+        originalGeometryId: g.geometryId,
+        source: { fileName: A.source.fileName, format: 'derived' },
+        meta: { dowelOf: [aId, bId] },
+      }));
+      const metaA: ConnectorMeta = { partner: bId, role: 'A', baseA, baseB, placements, params, dowels: dowels.map((d) => d.id) };
+      const metaB: ConnectorMeta = { ...metaA, partner: aId, role: 'B' };
+      let list = doc.components.filter((c) => !oldDowels.includes(c.id));
+      list = list.map((c) =>
+        c.id === aId ? { ...c, geometryId: ga.geometryId, meta: { ...c.meta, connectors: metaA } } : c.id === bId ? { ...c, geometryId: gb.geometryId, meta: { ...c.meta, connectors: metaB } } : c,
+      );
+      const idx = list.findIndex((c) => c.id === bId);
+      list.splice(idx + 1, 0, ...dowels);
+      return { ...doc, components: list };
+    });
+  }
+
+  /** Elimina gli incastri della coppia: ripristina le geometrie precedenti e rimuove i perni separati. */
+  removeConnectors(aId: string) {
+    const A = this.component(aId);
+    const m = A?.meta?.connectors as ConnectorMeta | undefined;
+    if (!A || !m) return;
+    const aIs = m.role === 'A' ? aId : m.partner;
+    const bIs = m.role === 'A' ? m.partner : aId;
+    this.store.commit(`Elimina incastri: ${A.name}`, (doc) => ({
+      ...doc,
+      components: doc.components
+        .filter((c) => !m.dowels.includes(c.id))
+        .map((c) => {
+          if (c.id !== aIs && c.id !== bIs) return c;
+          const { connectors: _, ...rest } = (c.meta ?? {}) as Record<string, unknown>;
+          void _;
+          return { ...c, geometryId: c.id === aIs ? m.baseA : m.baseB, meta: rest };
+        }),
+    }));
+  }
+
+  /**
+   * Esportazione (Fase 8): i file vengono generati nel worker e scaricati dal
+   * browser (nessun invio al server). Restituisce il rapporto o null.
+   */
+  async exportFiles(opts: {
+    format: ExportFormat;
+    scope: 'visible' | 'selection';
+    separate: boolean;
+    placement: 'relative' | 'bed';
+    bedCenter: [number, number] | null;
+    verify: 'block' | 'warn';
+    colors: boolean;
+    baseName: string;
+  }) {
+    const s = this.store.getState();
+    const hiddenGroups = new Set(s.doc.groups.filter((g) => !g.visible).map((g) => g.id));
+    const list = s.doc.components.filter((c) => (opts.scope === 'selection' ? s.selection.includes(c.id) : c.visible && !(c.groupId && hiddenGroups.has(c.groupId))));
+    if (!list.length) {
+      this.store.notify('error', opts.scope === 'selection' ? 'Nessun componente selezionato da esportare.' : 'Nessun componente visibile da esportare.');
+      return null;
+    }
+    const items: ExportRequestItem[] = list.map((c) => {
+      const g = c.groupId ? s.doc.groups.find((x) => x.id === c.groupId) : undefined;
+      return { name: c.name, geometryId: c.geometryId, matrix: transformMatrix(c.transform).elements as number[], color: c.color, materialName: c.material?.name, group: g ? { id: g.id, name: g.name } : null };
+    });
+    const opId = this.store.beginOperation(`Esportazione ${opts.format.toUpperCase()}`);
+    try {
+      const res = await this.worker.op(
+        { type: 'export', format: opts.format, items, separate: opts.separate, verify: opts.verify, colors: opts.colors, baseName: opts.baseName, placement: opts.placement, bedCenter: opts.bedCenter },
+        (st) => this.store.updateOperation(opId, st),
+      );
+      const data = res.data as unknown as ExportData;
+      const mime = data.file.name.endsWith('.zip') ? 'application/zip' : data.file.name.endsWith('.3mf') ? 'model/3mf' : data.file.name.endsWith('.stl') ? 'model/stl' : 'text/plain';
+      const url = URL.createObjectURL(new Blob([data.file.data as BlobPart], { type: mime }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = data.file.name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      for (const w of data.warnings) this.store.notify('warning', w);
+      this.store.notify('success', `Esportato ${data.file.name} (${(data.file.data.length / 1048576).toFixed(2)} MB, ${list.length} componenti).`);
+      return data;
+    } catch (e) {
+      this.lastError = errorText(e);
+      this.store.notify('error', `Esportazione: ${errorText(e)}`);
+      return null;
+    } finally {
+      this.store.endOperation(opId);
+    }
+  }
+
+  /** Bounding box mondo esatta della selezione o della scena. */
+  worldBounds(ids: string[]): Box3 | null {
+    const box = new Box3();
+    for (const id of ids) {
+      const b = this.viewer.worldBounds(id);
+      if (b) box.union(b);
+    }
+    return box.isEmpty() ? null : box;
+  }
+
+  dispose() {
+    this.unsub();
+    this.worker.terminate();
+  }
+}
+
+const round = (x: number) => Math.round(x * 1e6) / 1e6;
+
+export const REPAIR_LABELS: Record<RepairKind, string> = {
+  auto: 'Riparazione automatica',
+  removeDuplicates: 'Rimozione duplicati',
+  removeDegenerate: 'Rimozione triangoli degeneri',
+  fixNormals: 'Correzione normali',
+  fixNonManifold: 'Correzione non-manifold',
+  fillHoles: 'Chiusura buchi',
+  unionShells: 'Unione gusci',
+  removeSmallShells: 'Rimozione gusci piccoli',
+  splitShells: 'Separazione componenti',
+  remesh: 'Ricostruzione volumetrica',
+};

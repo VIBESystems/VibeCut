@@ -1,0 +1,162 @@
+# VibeCut – Motore geometrico (Fase 0)
+
+Documento tecnico degli algoritmi del taglio lungo un percorso disegnato sulla superficie.
+Codice: `src/engine/` (indipendente da React e dal rendering; usa three/three-mesh-bvh solo per BVH).
+
+## 1. Problema
+
+Input: mesh triangolare chiusa (STL) e un percorso chiuso disegnato dall'utente **sulla superficie**.
+Output: due solidi **indipendenti, chiusi, orientati e 2-manifold** la cui unione è il solido originale,
+separati da una superficie di taglio **non necessariamente planare** che ha come bordo il percorso.
+
+Un taglio con piano non basta: un piano attorno alla spalla taglierebbe anche il torso o il collo.
+Un'operazione booleana con un "utensile" solido richiederebbe di costruire un volume che racchiuda
+l'intero braccio senza toccare il resto del corpo, cosa non garantibile su pose arbitrarie.
+
+## 2. Strategia scelta: "incisione + chiusura" (topologica, esatta)
+
+1. **Incisione** – il percorso diventa un ciclo di *spigoli reali* della mesh.
+2. **Separazione** – rimuovendo (logicamente) quegli spigoli, la superficie si divide in due regioni.
+3. **Superficie di taglio (cap)** – membrana triangolata che ha esattamente il ciclo come bordo.
+4. **Assemblaggio** – parte A = regione A + cap; parte B = regione B + cap con orientamento invertito.
+5. **Verifica** – topologia, Manifold-3D, auto-intersezioni, contenimento del cap, coerenza dei volumi.
+
+Proprietà garantite **per costruzione**:
+- la superficie originale non viene deformata (si aggiungono solo vertici che giacciono sulle facce originali);
+- le due parti condividono gli stessi identici vertici sul taglio → combaciano senza gap né sovrapposizioni;
+- ogni spigolo del contorno ha esattamente 2 facce in ciascuna parte (una della regione, una del cap).
+
+Proprietà **non garantite per costruzione** e quindi **verificate** a posteriori:
+- che il cap non attraversi la superficie altrove (auto-intersezioni, §6.3);
+- che il cap stia dentro il solido (contenimento, §6.4).
+
+## 3. Incisione del percorso (`embedPath.ts`, `dynamicMesh.ts`)
+
+`DynamicMesh` mantiene posizioni, triangoli e adiacenza vertice→facce, con due operazioni che preservano
+l'orientamento: `splitEdge` (1 spigolo → 2, le due facce adiacenti → 4) e `splitFace` (1 → 3).
+
+1. **Punti di controllo** → vertici: ogni punto (posizione + faccia originale) viene inserito nella faccia
+   corrente che deriva da quella originale (`faceOrigin` + elenco figli), con *snap* a vertice/spigolo se
+   entro il 2 % dello spigolo più lungo del triangolo (evita triangoli degeneri).
+2. **Tratto u→w – "plane walk"**: piano Π che contiene u, w e la normale media della superficie in u e w
+   (normale di Π = (w−u) × n̄). La curva Π ∩ superficie è la *sezione normale* tra i due punti: aderisce
+   alla superficie e su una superficie liscia approssima la geodetica per tratti brevi. Si cammina sul
+   ventaglio del vertice corrente scegliendo lo spigolo opposto attraversato da Π con il massimo
+   avanzamento lungo la corda u→w; lo spigolo viene diviso nel punto d'intersezione esatto.
+   - attraversamento a < 0,1 % da un vertice → si usa il vertice (scostamento trascurabile);
+   - se si supera w senza raggiungerlo, o non esistono candidati → il tratto fallisce;
+   - se il tratto toccherebbe un vertice/spigolo già del percorso → fallisce (vedi auto-intersezioni).
+3. **Fallback**: percorso minimo sugli spigoli esistenti (Dijkstra) evitando i vertici già usati.
+   I tratti in fallback sono **contati nel rapporto** (in tutti i test: 0).
+4. **Controlli**: vertici ripetuti nel ciclo → `PATH_SELF_INTERSECTION`; ogni coppia consecutiva deve
+   essere uno spigolo reale (controllo interno).
+
+### Gestione dei casi problematici
+| Caso | Comportamento |
+|---|---|
+| Punti in triangoli diversi / lontani | densificazione a monte (§4) + plane walk faccia per faccia |
+| Discontinuità (tratto attraverso una piega) | plane walk fallisce → Dijkstra (contato) |
+| Percorso che si incrocia | rilevato: vertice/spigolo già nel ciclo → errore esplicito |
+| Percorso che non separa (attorno a un foro) | rilevato in §5 → `LOOP_NOT_SEPARATING` |
+| Contorno troppo contorto | rilevato in §6 → `CAP_PROJECTION_NOT_SIMPLE` |
+| Mesh non-manifold lungo il percorso | `INPUT_INVALID` con posizione |
+
+## 4. Percorso lato interfaccia (`src/path/`)
+
+- **Raycast** sul BVH (three-mesh-bvh) → posizione 3D + indice faccia. Il percorso è sempre un elenco di
+  punti di superficie, mai coordinate di schermo.
+- **Densificazione** (`densifyPath`): ogni tratto più lungo di 1,5× lo spigolo medio viene suddiviso
+  ricorsivamente proiettando il punto medio sulla superficie (closest point su BVH). È la polilinea mostrata
+  in anteprima ed **esattamente** quella inviata al motore.
+- **Levigatura** (`smoothPath`): Taubin λ/μ (0,5 / −0,53) + riproiezione; non restringe l'anello come il
+  laplaciano semplice. **Ricampionamento** (`resamplePath`) a passo costante.
+
+## 5. Separazione (`cutEngine.ts`)
+
+Flood fill sulle facce attraverso gli spigoli non appartenenti al ciclo. Per ogni spigolo del ciclo si
+verifica che abbia esattamente 2 facce, che stiano in regioni diverse, e che la coppia (regione sinistra,
+regione destra) sia la stessa lungo tutto il ciclo. Gusci non toccati dal percorso → assegnati alla parte
+più grande e segnalati.
+
+## 6. Superficie di taglio (`capSurface.ts`)
+
+1. **Piano di riferimento**: normale di Newell del contorno (vettore area, robusta per curve chiuse non
+   planari); se la proiezione non è semplice si riprova con la normale PCA.
+2. **Test poligono semplice** sulla proiezione (sweep per bounding box + test segmento-segmento).
+   È la condizione che rende il cap un *grafico di altezza* sul piano → il cap non può auto-intersecarsi.
+3. **Triangolazione 2D**: earcut, poi raffinamento: split degli spigoli interni > 1,5 h (h = spigolo medio
+   del modello) + **flip di Delaunay vincolato** (gli spigoli di bordo non vengono mai toccati) + smoothing
+   2D con rifiuto delle mosse che ribaltano triangoli.
+4. **Sollevamento armonico**: per i vertici interni l'altezza sul piano risolve Δh = 0 (Gauss-Seidel con
+   sovra-rilassamento ω = 1,8) con condizioni al bordo date dalle altezze reali del contorno.
+   Risultato: membrana liscia che segue il contorno irregolare (es. T2: contorno non planare di 5 mm).
+5. **Orientamento**: il cap della parte A deve contenere lo spigolo loop[1]→loop[0] (opposto a quello
+   presente nella regione A); la parte B usa il cap invertito.
+
+## 7. Verifiche (`meshValidation.ts`, `selfIntersection.ts`, `containment.ts`, `manifoldAdapter.ts`)
+
+1. **Topologia** (nostro codice, CSR dei semi-spigoli): bordi aperti, spigoli non-manifold (>2 facce),
+   spigoli con orientamento incoerente, vertici non-manifold (ventaglio non connesso), componenti
+   (union-find), caratteristica di Eulero e genere, volume con segno (>0 = normali verso l'esterno),
+   area, triangoli degeneri.
+2. **Manifold-3D**: costruzione `new Manifold(mesh)` → lancia "Not manifold" se la mesh non è un 2-manifold
+   chiuso orientato; fornisce volume, genere e componenti calcolati in modo indipendente.
+3. **Auto-intersezioni**: `bvhcast` del BVH della parte con sé stesso; test triangolo-triangolo esclusi i
+   triangoli che condividono un vertice; conteggio separato delle coppie che coinvolgono il cap.
+   > Manifold-3D **accetta** mesh auto-intersecanti (verificato nel test V0): questo controllo è necessario.
+4. **Contenimento del cap**: centroidi dei triangoli interni del cap testati contro il solido originale
+   (parità del numero di intersezioni su 3 direzioni, voto a maggioranza, deduplicazione degli hit
+   coincidenti su spigoli condivisi).
+5. **Coerenza dei volumi** V(A)+V(B)=V(originale): è un controllo **algebrico** di assemblaggio e
+   orientamento (il cap compare con segni opposti e si annulla), **non** prova da solo la correttezza
+   geometrica del taglio — per questo esiste il punto 4.
+
+Il verdetto è valido solo se **tutte** le condizioni sono vere; ogni condizione è elencata nel rapporto.
+
+## 8. Complessità e prestazioni (MacBook, Node 25, singolo thread)
+
+| Fase | 75k triangoli | 590k triangoli |
+|---|---|---|
+| Analisi input | ~150 ms | ~1,05 s |
+| Incisione | 3–12 ms | 16–17 ms |
+| Separazione | 23–92 ms | 180–260 ms |
+| Cap | 70–115 ms | 230–520 ms |
+| Verifiche (incl. auto-intersezioni) | ~620 ms | ~4,5–5 s |
+| **Totale** | **~0,9–1,0 s** | **~6,2–6,9 s** |
+
+L'incisione è locale (proporzionale alla lunghezza del percorso). Il costo dominante sono le verifiche
+globali, che nell'interfaccia sono disattivabili (auto-intersezioni) e girano nel worker.
+
+## 9. Limitazioni note del metodo
+
+- Il cap è un **grafico di altezza** su un piano: contorni la cui proiezione non è un poligono semplice
+  (es. anello molto "a sella" o avvolto a spirale) vengono **rifiutati**, non tagliati in modo errato.
+- La membrana armonica è la superficie "più tesa" compatibile col contorno: in zone molto concave potrebbe
+  uscire dal solido → **rilevato** dal contenimento/auto-intersezioni, ma non ancora corretto
+  automaticamente (vedi raccomandazioni Fase 1).
+- Il plane walk segue la sezione normale, non la geodetica esatta; con punti di controllo densi la
+  differenza è trascurabile, con clic molto distanti il percorso reale può differire da quello "atteso".
+- Il test di auto-intersezione non controlla coppie di triangoli adiacenti (che condividono un vertice).
+- Richiede un input **chiuso e manifold** lungo il percorso; la riparazione mesh non è in Fase 0.
+
+## Aggiornamenti successivi alla Fase 0
+
+### Fase 5 – integrazione nel prodotto (dettagli in `PHASE-5-REPORT.md`)
+- **Candidati multipli per la superficie di taglio** (`cutEngine.ts`): si prova prima il metodo validato
+  (normale di Newell, poi PCA); se la superficie non supera le verifiche si provano la normale media
+  della superficie attorno al percorso, la PCA e una normale combinata. Sui casi della Fase 0 il primo
+  candidato riesce sempre: risultati identici.
+- **Corde vietate** (`capSurface.ts`, opzione `forbiddenChord`): se due vertici non consecutivi del
+  contorno sono già collegati da uno spigolo della mesh, la superficie di taglio non può creare la
+  stessa corda (spigolo non-manifold): tali corde vengono suddivise e mai ricreate dai flip di Delaunay.
+- `createInsideTester` (`containment.ts`) riutilizzabile; deduplicazione delle intersezioni sugli spigoli condivisi.
+
+### Altri moduli del motore (Fasi 3–8)
+| Modulo | Funzione |
+|---|---|
+| `meshStats.ts` | volume, area, gusci, genere, statistiche per guscio |
+| `repair/meshDiagnostics.ts` | diagnosi: bordi aperti, fori, non-manifold, orientamento, cavità, degeneri, auto-intersezioni |
+| `repair/meshRepair.ts` | riparazioni: saldatura, duplicati, degeneri, orientamento con cavità, separazione non-manifold, chiusura fori, gusci, unione (Manifold), rimesh voxel |
+| `planeCut.ts` | taglio planare con chiusura per pezzo (Manifold `splitByPlane`) e verifica delle sezioni |
+| `connectors.ts`, `connectorPlacement.ts` | incastri e connettori (booleane Manifold, verifiche di interferenza, posizionamento automatico) |
+| `io/exporters.ts` | scrittura STL binario, OBJ+MTL, 3MF (materiali, gruppi multiparte), ZIP |

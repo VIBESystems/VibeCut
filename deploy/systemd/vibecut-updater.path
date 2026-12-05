@@ -1,0 +1,9 @@
+[Unit]
+Description=VibeCut – richieste di aggiornamento dall'interfaccia web
+
+[Path]
+PathExists=/var/lib/vibecut/updater/requests/request.json
+Unit=vibecut-updater.service
+
+[Install]
+WantedBy=multi-user.target

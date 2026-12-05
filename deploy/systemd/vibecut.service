@@ -1,0 +1,27 @@
+[Unit]
+Description=VibeCut – servizio di backend (versione, aggiornamenti)
+After=network.target
+
+[Service]
+Type=simple
+User=vibecut
+Group=vibecut
+EnvironmentFile=/etc/vibecut/vibecut.env
+ExecStart=/usr/bin/node /opt/vibecut/current/server/index.mjs
+Restart=on-failure
+RestartSec=3
+# protezioni: il servizio scrive solo nella propria cartella di stato
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ReadWritePaths=/var/lib/vibecut
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=vibecut
+
+[Install]
+WantedBy=multi-user.target

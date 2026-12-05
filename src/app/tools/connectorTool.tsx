@@ -1,0 +1,362 @@
+import { useEffect, useMemo, useState } from 'react';
+import { BoxGeometry, CylinderGeometry, Group, Mesh, MeshStandardMaterial, Vector3, type BufferGeometry, type MeshBasicMaterial } from 'three';
+import { connectorFrame, footprintRadius, validateParams, type ConnectorParams, type ConnectorPlacement } from '../../engine/connectors';
+import { autoPlace, clearanceAt } from '../../engine/connectorPlacement';
+import type { Vec3 } from '../../engine/types';
+import type { ConnectorData } from '../../model/connectorOps';
+import { normalFromAngles } from '../../model/planeMath';
+import { fmt } from '../components/ComponentsPanel';
+import { IconPin } from '../components/icons';
+import { NumberField } from '../components/NumberField';
+import type { ConnectorMeta, CutFaceMeta } from '../services/modelService';
+import { useScene, type ComponentDoc } from '../store/sceneStore';
+import { registerTool, type ToolContext } from './registry';
+
+const DEFAULTS: ConnectorParams = { shape: 'cylinder', mode: 'malefemale', diameter: 3, tipDiameter: 2, width: 3, depth: 2, sides: 6, height: 4, baseDepth: 3, tolerance: 0.15, depthTolerance: 0.3, chamfer: 0.3, rotation: 0 };
+
+/** Facce di taglio condivise dalle due parti e realmente presenti su entrambe le superfici. */
+function sharedFaces(ctx: ToolContext, a: ComponentDoc, b: ComponentDoc): CutFaceMeta[] {
+  const fa = (a.meta?.cutFaces as CutFaceMeta[] | undefined) ?? [];
+  const fb = (b.meta?.cutFaces as CutFaceMeta[] | undefined) ?? [];
+  const keys = new Set(fb.map((f) => f.key));
+  const oa = ctx.viewer.getComponentObjects(a.id), ob = ctx.viewer.getComponentObjects(b.id);
+  if (!oa || !ob) return [];
+  const onSurface = (bvh: typeof oa.bvh, f: CutFaceMeta) => {
+    const n = f.positions.length / 3;
+    const step = Math.max(1, Math.floor(n / 12));
+    let near = 0, tot = 0;
+    const tol = Math.sqrt(f.area) * 0.01 + 1e-3;
+    for (let i = 0; i < n; i += step) {
+      const hit = bvh.closestPointToPoint(new Vector3(f.positions[3 * i], f.positions[3 * i + 1], f.positions[3 * i + 2]));
+      tot++;
+      if (hit && hit.distance <= tol) near++;
+    }
+    return near >= tot * 0.8;
+  };
+  return fa.filter((f) => keys.has(f.key) && onSurface(oa.bvh, f) && onSurface(ob.bvh, fb.find((x) => x.key === f.key)!));
+}
+
+function pinPreview(p: ConnectorParams, placements: ConnectorPlacement[]): Group {
+  const g = new Group();
+  const pinMat = new MeshStandardMaterial({ color: 0xe6c86e, transparent: true, opacity: 0.9, depthTest: false });
+  const holeMat = new MeshStandardMaterial({ color: 0x4f8ff7, transparent: true, opacity: 0.25, depthTest: false, wireframe: true });
+  const len = p.height + p.baseDepth;
+  const make = (grow: number, mat: MeshStandardMaterial | MeshBasicMaterial, extra: number) => {
+    let geo: BufferGeometry;
+    const L = len + extra;
+    if (p.shape === 'rect') geo = new BoxGeometry(p.width + 2 * grow, p.depth + 2 * grow, L);
+    else {
+      const segs = p.shape === 'polygon' ? Math.round(p.sides) : 32;
+      const rTop = (p.shape === 'cone' ? p.tipDiameter : p.diameter) / 2 + grow;
+      geo = new CylinderGeometry(rTop, p.diameter / 2 + grow, L, segs).rotateX(Math.PI / 2);
+    }
+    geo.translate(0, 0, -p.baseDepth + L / 2);
+    return new Mesh(geo, mat);
+  };
+  for (const pl of placements) {
+    const f = connectorFrame(pl, p.rotation);
+    const pin = make(0, pinMat, 0);
+    const hole = make(p.tolerance, holeMat, p.depthTolerance);
+    pin.applyMatrix4(f);
+    hole.applyMatrix4(f);
+    pin.renderOrder = hole.renderOrder = 25;
+    g.add(pin, hole);
+  }
+  return g;
+}
+
+/** Strumento "Incastri" (Fase 6). */
+function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
+  const selection = useScene((s) => s.selection);
+  const components = useScene((s) => s.doc.components);
+  const busy = useScene((s) => s.operations.length > 0);
+  const viewRev = useScene((s) => s.viewRev);
+  const [swap, setSwap] = useState(false);
+  const [params, setParams] = useState<ConnectorParams>(DEFAULTS);
+  const [count, setCount] = useState(2);
+  const [edge, setEdge] = useState(1);
+  const [faceIdx, setFaceIdx] = useState(0);
+  const [placements, setPlacements] = useState<ConnectorPlacement[]>([]);
+  const [axisMode, setAxisMode] = useState<'face' | 'custom'>('face');
+  const [tilt, setTilt] = useState({ tilt: 0, az: 0 });
+  const [clickMode, setClickMode] = useState(false);
+  const [ghostB, setGhostB] = useState(true);
+  const [explode, setExplode] = useState(0);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [result, setResult] = useState<ConnectorData | null>(null);
+
+  const pair = selection.length === 2 ? selection.map((id) => components.find((c) => c.id === id)).filter(Boolean) as ComponentDoc[] : [];
+  const [A, B] = pair.length === 2 ? (swap ? [pair[1], pair[0]] : pair) : [undefined, undefined];
+  const faces = useMemo(() => (A && B ? sharedFaces(ctx, A, B) : []), [ctx, A?.id, B?.id, A?.geometryId, B?.geometryId, viewRev]); // eslint-disable-line react-hooks/exhaustive-deps
+  const face = faces[Math.min(faceIdx, faces.length - 1)];
+  const partnerFace = face && B ? ((B.meta?.cutFaces as CutFaceMeta[]).find((f) => f.key === face.key) ?? null) : null;
+  const axis: Vec3 | null = face ? (axisMode === 'face' ? face.normal : normalFromAngles(tilt.tilt, tilt.az)) : null;
+  const existing = A?.meta?.connectors as ConnectorMeta | undefined;
+  const editing = existing && existing.partner === B?.id;
+  const errors = validateParams(params);
+
+  // posizionamento automatico quando cambiano faccia o parametri d'ingombro
+  const place = () => {
+    if (!face || !axis) return;
+    const fr = footprintRadius(params);
+    const r = autoPlace(face, axis, count, edge + fr, 2 * fr + 0.4, partnerFace ?? undefined);
+    setPlacements(r.points.map((p) => ({ point: p, axis })));
+    setMsg(r.warnings.join(' ') || null);
+  };
+  useEffect(() => {
+    if (editing && existing) {
+      setParams(existing.params);
+      setPlacements(existing.placements);
+      setCount(existing.placements.length);
+    } else place();
+  }, [face?.key, A?.id, B?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // anteprima: perni (oro) e sedi (blu) nella parte A; B trasparente; vista esplosa
+  useEffect(() => {
+    if (!A || !B) return;
+    ctx.viewer.setComponentOverlay(A.id, 'connectors', placements.length && !errors.length ? pinPreview(params, placements) : null);
+    const ob = ctx.viewer.getComponentObjects(B.id);
+    // A sempre opaca (dopo "Inverti A / B" poteva restare trasparente)
+    const oa0 = ctx.viewer.getComponentObjects(A.id);
+    if (oa0) {
+      const ma = oa0.mesh.material as MeshStandardMaterial;
+      if (ma.transparent) {
+        ma.transparent = false;
+        ma.opacity = 1;
+        ma.depthWrite = true;
+        ma.needsUpdate = true;
+      }
+      oa0.group.position.set(...A.transform.position);
+    }
+    if (ob) {
+      const m = ob.mesh.material as MeshStandardMaterial;
+      m.transparent = ghostB;
+      m.opacity = ghostB ? 0.35 : 1;
+      m.depthWrite = !ghostB;
+      m.needsUpdate = true;
+      const oa = ctx.viewer.getComponentObjects(A.id);
+      if (oa && axis && face) {
+        // spostamento lungo l'asse (spazio mondo) senza modificare il documento
+        const base = new Vector3(...B.transform.position);
+        const dir = new Vector3(...axis).transformDirection(oa.group.matrixWorld);
+        ob.group.position.copy(base).addScaledVector(dir, explode);
+        ob.group.updateMatrixWorld(true);
+      }
+    }
+  }, [ctx, A?.id, B?.id, placements, params, ghostB, explode, viewRev]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // click sulla faccia di taglio di A (con B nascosta) per aggiungere un incastro
+  useEffect(() => {
+    if (!clickMode || !A || !face || !axis) return;
+    const ob = B ? ctx.viewer.getComponentObjects(B.id) : null;
+    if (ob) ob.group.visible = false;
+    ctx.viewer.setToolMouse(true);
+    ctx.viewer.pointerHandler = {
+      down: (e) => {
+        if (e.button !== 0) return false;
+        const h = ctx.viewer.pick(e.clientX, e.clientY, A.id);
+        if (!h) return true;
+        const p: Vec3 = [h.localPoint.x, h.localPoint.y, h.localPoint.z];
+        const clr = clearanceAt(face, axis, p);
+        if (clr <= 0) setMsg('Il punto non è sulla faccia di taglio: fai clic sulla superficie tagliata della parte A.');
+        else {
+          if (clr < edge + footprintRadius(params)) setMsg(`Attenzione: incastro a ${fmt(clr)} mm dal bordo (richiesti ${fmt(edge + footprintRadius(params))}). La verifica lo rifiuterà se la sede esce dalla parte.`);
+          else setMsg(null);
+          setPlacements((ps) => [...ps, { point: p, axis }]);
+        }
+        return true;
+      },
+    };
+    return () => {
+      ctx.viewer.pointerHandler = null;
+      ctx.viewer.setToolMouse(false);
+      if (ob) ob.group.visible = true;
+    };
+  }, [clickMode, ctx, A?.id, B?.id, face?.key, axis?.join()]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // uscita: ripristina il viewer dal documento
+  useEffect(
+    () => () => {
+      for (const c of components) ctx.viewer.setComponentOverlay(c.id, 'connectors', null);
+      ctx.models.refreshViewer();
+    },
+    [ctx], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+
+  if (pair.length !== 2) return <p className="hint">Seleziona le due parti da collegare (Shift/⌘+click): devono provenire da un taglio.</p>;
+  if (!faces.length) return <p className="hint">Le due parti selezionate non condividono una faccia di taglio. Seleziona due parti ottenute dallo stesso taglio (planare o lungo la superficie).</p>;
+
+  const set = <K extends keyof ConnectorParams>(k: K, v: ConnectorParams[K]) => setParams((p) => ({ ...p, [k]: v }));
+  const apply = async () => {
+    if (!A || !B) return;
+    setResult(null);
+    const r = await ctx.models.applyConnectors(A.id, B.id, placements, params);
+    if (r) {
+      setResult(r.data as unknown as ConnectorData);
+      setExplode(0);
+      setMsg(null);
+    } else setMsg(ctx.models.lastError);
+  };
+  const num = (label: string, k: keyof ConnectorParams, step = 0.1, min = 0) => (
+    <>
+      <span>{label}</span>
+      <NumberField value={params[k] as number} step={step} min={min} onCommit={(v) => set(k, v as never)} />
+    </>
+  );
+
+  return (
+    <div className="tool-options">
+      <div className="info-line">
+        <b>A</b> (perno): {A!.name}
+        <br />
+        <b>B</b> (sede): {B!.name}
+      </div>
+      <div className="btn-row">
+        <button onClick={() => setSwap(!swap)}>Inverti A / B</button>
+        {faces.length > 1 && (
+          <select value={faceIdx} onChange={(e) => setFaceIdx(Number(e.target.value))}>
+            {faces.map((f, i) => (
+              <option key={f.key} value={i}>
+                Faccia {i + 1} · {fmt(f.area, 0)} mm²
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+      <p className="hint">Faccia di taglio comune: {fmt(face!.area, 1)} mm².</p>
+      <h3>Tipo</h3>
+      <div className="xform-grid two">
+        <span>Forma</span>
+        <select value={params.shape} onChange={(e) => set('shape', e.target.value as ConnectorParams['shape'])}>
+          <option value="cylinder">perno cilindrico</option>
+          <option value="cone">perno conico</option>
+          <option value="rect">perno rettangolare</option>
+          <option value="polygon">personalizzato (poligono)</option>
+        </select>
+        <span>Incastro</span>
+        <select value={params.mode} onChange={(e) => set('mode', e.target.value as ConnectorParams['mode'])}>
+          <option value="malefemale">maschio su A / femmina su B</option>
+          <option value="dowel">perno separato (sedi su A e B)</option>
+        </select>
+      </div>
+      <h3>Dimensioni (mm)</h3>
+      <div className="xform-grid two">
+        {params.shape === 'rect' ? (
+          <>
+            {num('Larghezza', 'width')}
+            {num('Profondità sezione', 'depth')}
+          </>
+        ) : (
+          num(params.shape === 'cone' ? 'Diametro base' : 'Diametro', 'diameter')
+        )}
+        {params.shape === 'cone' && num('Diametro punta', 'tipDiameter')}
+        {params.shape === 'polygon' && num('Lati', 'sides', 1, 3)}
+        {num('Altezza (in B)', 'height')}
+        {num(params.mode === 'dowel' ? 'Profondità in A' : 'Radice in A', 'baseDepth')}
+        {num('Smusso', 'chamfer', 0.05)}
+        {(params.shape === 'rect' || params.shape === 'polygon') && num('Rotazione (°)', 'rotation', 15, -360)}
+      </div>
+      <h3>Tolleranze (mm)</h3>
+      <div className="xform-grid two">
+        {num('Gioco radiale', 'tolerance', 0.05)}
+        {num('Gioco in profondità', 'depthTolerance', 0.05)}
+      </div>
+      <div className="btn-row">
+        <button onClick={() => setParams((p) => ({ ...p, tolerance: 0.1, depthTolerance: 0.2 }))} title="Valori iniziali indicativi: verificali con la tua resina e stampante">
+          Suggerimento resina
+        </button>
+        <button onClick={() => setParams((p) => ({ ...p, tolerance: 0.2, depthTolerance: 0.4 }))} title="Valori iniziali indicativi: verificali con il tuo materiale e ugello">
+          Suggerimento FDM
+        </button>
+      </div>
+      <p className="hint">Nessun valore è imposto: i suggerimenti impostano solo valori di partenza modificabili.</p>
+      <h3>Posizione e orientamento</h3>
+      <div className="xform-grid two">
+        <span>Numero</span>
+        <NumberField value={count} step={1} min={1} max={20} decimals={0} onCommit={setCount} />
+        <span>Distanza dai bordi</span>
+        <NumberField value={edge} step={0.5} min={0} onCommit={setEdge} />
+        <span>Asse</span>
+        <select value={axisMode} onChange={(e) => setAxisMode(e.target.value as 'face' | 'custom')}>
+          <option value="face">normale della faccia di taglio</option>
+          <option value="custom">personalizzato</option>
+        </select>
+        {axisMode === 'custom' && (
+          <>
+            <span>Inclinazione (°)</span>
+            <NumberField value={tilt.tilt} step={5} min={0} max={180} onCommit={(v) => setTilt({ ...tilt, tilt: v })} />
+            <span>Direzione (°)</span>
+            <NumberField value={tilt.az} step={15} onCommit={(v) => setTilt({ ...tilt, az: v })} />
+          </>
+        )}
+      </div>
+      <div className="btn-row">
+        <button onClick={place} disabled={!!errors.length}>
+          Posiziona automaticamente
+        </button>
+        <button className={clickMode ? 'on-btn' : ''} onClick={() => setClickMode(!clickMode)} title="Nasconde B: fai clic sulla faccia tagliata di A">
+          {clickMode ? 'Fine aggiunta' : 'Aggiungi con clic'}
+        </button>
+        <button onClick={() => setPlacements([])} disabled={!placements.length}>
+          Svuota
+        </button>
+      </div>
+      {placements.map((pl, i) => (
+        <div key={i} className="saved-path">
+          <span>
+            #{i + 1} · {pl.point.map((v) => fmt(v, 1)).join(', ')} · bordo {fmt(face ? clearanceAt(face, pl.axis, pl.point) : 0)} mm
+          </span>
+          <button className="btn" onClick={() => setPlacements((ps) => ps.filter((_, j) => j !== i))}>
+            Rimuovi
+          </button>
+        </div>
+      ))}
+      <h3>Anteprima</h3>
+      <label className="check small">
+        <input type="checkbox" checked={ghostB} onChange={(e) => setGhostB(e.target.checked)} /> parte B trasparente
+      </label>
+      <label className="field">
+        Vista esplosa: {fmt(explode, 1)} mm
+        <input type="range" min={0} max={Math.max(10, params.height * 4)} step={0.1} value={explode} onChange={(e) => setExplode(Number(e.target.value))} />
+      </label>
+      {errors.length > 0 && <div className="verdict-box bad">{errors.join(' ')}</div>}
+      {msg && <div className="verdict-box unk">{msg}</div>}
+      <div className="btn-row">
+        <button className="btn primary" disabled={busy || !placements.length || !!errors.length} onClick={apply}>
+          {editing ? 'Aggiorna incastri' : 'Crea incastri'} ({placements.length})
+        </button>
+        {existing && (
+          <button disabled={busy} onClick={() => ctx.models.removeConnectors(A!.id)}>
+            Elimina incastri
+          </button>
+        )}
+      </div>
+      {result && (
+        <div className="repair-result">
+          <h3>Risultato verificato</h3>
+          <div className="verdict-box ok">
+            {result.checks.length} incastri creati{result.dowelCount ? ` e ${result.dowelCount} perni separati` : ''}: sedi interne alle parti, nessuna interferenza nell'assemblaggio.
+          </div>
+          <ul className="steps">
+            <li>A: {fmt(result.volumes.aBefore)} → {fmt(result.volumes.aAfter)} mm³</li>
+            <li>B: {fmt(result.volumes.bBefore)} → {fmt(result.volumes.bAfter)} mm³</li>
+            {result.checks.map((c) => (
+              <li key={c.index}>
+                Incastro {c.index + 1}: interferenza {c.interference.toExponential(1)} mm³, sede nel vuoto {fmt(Math.max(c.holeOutsideA, c.holeOutsideB), 3)} mm³
+              </li>
+            ))}
+            {result.checks.length > 1 && <li>Distanza minima tra i centri {fmt(result.spacing.minDistance)} mm (richiesta {fmt(result.spacing.required)})</li>}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+registerTool({
+  id: 'connectors',
+  label: 'Incastri',
+  hint: 'Seleziona due parti tagliate e crea perni e sedi per l\'assemblaggio, con tolleranze a scelta.',
+  icon: IconPin,
+  Panel: ConnectorPanel,
+});

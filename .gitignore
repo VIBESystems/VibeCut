@@ -1,0 +1,9 @@
+node_modules/
+dist/
+test-output/
+.DS_Store
+public/models/humanoid-high.stl
+public/models/humanoid-xl.stl
+release/
+# scritto da Bambu Studio CLI durante test:export
+result.json

@@ -1,0 +1,357 @@
+import {
+  BufferAttribute,
+  BufferGeometry,
+  Color,
+  Group,
+  InstancedMesh,
+  Line,
+  LineBasicMaterial,
+  Matrix4,
+  MeshBasicMaterial,
+  SphereGeometry,
+  Vector2,
+  Vector3,
+} from 'three';
+import type { SurfacePoint, Vec3 } from '../../engine/types';
+import { densifyPath, resamplePath, smoothPath } from '../../path/pathOps';
+import { createSurfaceQuery, type SurfaceQuery } from '../../path/surfaceQuery';
+import type { SceneViewer } from '../../viewer/SceneViewer';
+
+export type EditMode = 'navigate' | 'draw' | 'edit';
+
+interface Snap {
+  points: SurfacePoint[];
+  closed: boolean;
+}
+
+/**
+ * Editor di percorsi sulla superficie di un componente (Fase 5).
+ * I punti sono nello SPAZIO LOCALE della geometria del componente (posizione +
+ * triangolo): il percorso segue il componente anche se viene trasformato, e il
+ * `faceIndex` è quello dell'indice riordinato usato dal motore.
+ *
+ *  - Disegna: click = punto, click+trascina = mano libera, click sul primo punto = chiudi.
+ *  - Modifica: trascina un punto (resta sulla superficie), Alt+click elimina,
+ *    click sulla superficie inserisce un punto nel tratto più vicino.
+ *  - Il tasto destro ruota la vista anche durante il disegno (zone nascoste).
+ */
+export class SurfacePathEditor {
+  points: SurfacePoint[] = [];
+  closed = false;
+  mode: EditMode = 'navigate';
+  componentId: string | null = null;
+  geometryId: string | null = null;
+  query: SurfaceQuery | null = null;
+  onChange: (() => void) | null = null;
+  private dense: SurfacePoint[] = [];
+  private undoStack: Snap[] = [];
+  private redoStack: Snap[] = [];
+  private drawing = false;
+  private dragIndex = -1;
+  private lastScreen = new Vector2();
+  private radius = 10;
+
+  constructor(readonly viewer: SceneViewer) {}
+
+  /** Collega l'editor a un componente (ricostruisce la query sulla sua geometria). */
+  attach(componentId: string | null, geometryId: string | null) {
+    if (componentId === this.componentId && geometryId === this.geometryId) return;
+    if (this.componentId) this.viewer.setComponentOverlay(this.componentId, 'path', null);
+    const sameComponent = componentId === this.componentId;
+    this.componentId = componentId;
+    this.geometryId = geometryId;
+    this.query = null;
+    const objs = componentId ? this.viewer.getComponentObjects(componentId) : null;
+    if (objs) {
+      this.query = createSurfaceQuery(objs.mesh.geometry, objs.bvh);
+      objs.mesh.geometry.computeBoundingSphere();
+      this.radius = objs.mesh.geometry.boundingSphere!.radius;
+    }
+    if (sameComponent && this.query && this.points.length) {
+      // stessa parte ma geometria cambiata (es. riparazione): i punti vengono riproiettati
+      this.points = this.reproject(this.points);
+    } else if (!sameComponent) {
+      this.points = [];
+      this.closed = false;
+      this.undoStack = [];
+      this.redoStack = [];
+    }
+    this.viewer.pointerHandler = componentId ? this.handler : null;
+    this.update();
+  }
+
+  detach() {
+    if (this.componentId) this.viewer.setComponentOverlay(this.componentId, 'path', null);
+    this.viewer.pointerHandler = null;
+    this.viewer.setToolMouse(false);
+    this.componentId = null;
+    this.geometryId = null;
+  }
+
+  reproject(points: SurfacePoint[]): SurfacePoint[] {
+    if (!this.query) return points;
+    return points.map((p) => {
+      const h = this.query!.closestPoint(p.position);
+      return h ? { position: h.position, faceIndex: h.faceIndex } : p;
+    });
+  }
+
+  setMode(m: EditMode) {
+    this.mode = m;
+    this.viewer.setToolMouse(m !== 'navigate');
+    this.onChange?.();
+  }
+
+  // ---------------------------------------------------------------- cronologia locale
+  private snapshot() {
+    this.undoStack.push({ points: this.points.slice(), closed: this.closed });
+    if (this.undoStack.length > 300) this.undoStack.shift();
+    this.redoStack = [];
+  }
+  get canUndo() {
+    return this.undoStack.length > 0;
+  }
+  get canRedo() {
+    return this.redoStack.length > 0;
+  }
+  undo(): boolean {
+    const s = this.undoStack.pop();
+    if (!s) return false;
+    this.redoStack.push({ points: this.points, closed: this.closed });
+    this.points = s.points;
+    this.closed = s.closed;
+    this.update();
+    return true;
+  }
+  redo(): boolean {
+    const s = this.redoStack.pop();
+    if (!s) return false;
+    this.undoStack.push({ points: this.points, closed: this.closed });
+    this.points = s.points;
+    this.closed = s.closed;
+    this.update();
+    return true;
+  }
+
+  // ---------------------------------------------------------------- comandi
+  setPoints(points: SurfacePoint[], closed: boolean) {
+    this.snapshot();
+    this.points = this.reproject(points);
+    this.closed = closed;
+    this.update();
+  }
+  clear() {
+    if (!this.points.length) return;
+    this.snapshot();
+    this.points = [];
+    this.closed = false;
+    this.update();
+  }
+  removeLast() {
+    if (!this.points.length) return;
+    this.snapshot();
+    if (this.closed) this.closed = false;
+    else this.points = this.points.slice(0, -1);
+    this.update();
+  }
+  close() {
+    if (this.points.length < 3 || this.closed) return;
+    this.snapshot();
+    this.closed = true;
+    this.update();
+  }
+  reopen() {
+    if (!this.closed) return;
+    this.snapshot();
+    this.closed = false;
+    this.update();
+  }
+  smooth(iterations = 4) {
+    if (this.points.length < 3 || !this.query) return;
+    this.snapshot();
+    this.points = smoothPath(this.points, this.closed, this.query, iterations);
+    this.update();
+  }
+  resample(spacing?: number) {
+    if (this.points.length < 2 || !this.query) return;
+    this.snapshot();
+    this.points = resamplePath(this.points, this.closed, this.query, spacing ?? this.query.meanEdgeLength * 4);
+    this.update();
+  }
+  getDense(): SurfacePoint[] {
+    return this.dense;
+  }
+  get length(): number {
+    const d = this.dense;
+    let L = 0;
+    for (let i = 1; i < d.length; i++) L += dist(d[i - 1].position, d[i].position);
+    if (this.closed && d.length > 2) L += dist(d[d.length - 1].position, d[0].position);
+    return L;
+  }
+
+  // ---------------------------------------------------------------- interazione
+  private canvasPos(e: PointerEvent) {
+    const r = this.viewer.renderer.domElement.getBoundingClientRect();
+    return new Vector2(e.clientX - r.left, e.clientY - r.top);
+  }
+  private worldOf(p: Vec3): Vector3 {
+    const objs = this.componentId ? this.viewer.getComponentObjects(this.componentId) : null;
+    const v = new Vector3(...p);
+    if (objs) {
+      objs.group.updateMatrixWorld(true);
+      v.applyMatrix4(objs.group.matrixWorld);
+    }
+    return v;
+  }
+  private nearestPoint(e: PointerEvent, maxPx = 12): number {
+    const s = this.canvasPos(e);
+    let best = -1;
+    let bd = maxPx;
+    this.points.forEach((p, i) => {
+      const d = this.viewer.toScreen(this.worldOf(p.position)).distanceTo(s);
+      if (d < bd) {
+        bd = d;
+        best = i;
+      }
+    });
+    return best;
+  }
+  private pick(e: PointerEvent): SurfacePoint | null {
+    if (!this.componentId) return null;
+    const h = this.viewer.pick(e.clientX, e.clientY, this.componentId);
+    return h ? { position: [h.localPoint.x, h.localPoint.y, h.localPoint.z], faceIndex: h.faceIndex } : null;
+  }
+
+  private handler = {
+    down: (e: PointerEvent): boolean => {
+      if (e.button !== 0 || this.mode === 'navigate' || !this.componentId) return false;
+      if (this.mode === 'draw') {
+        if (this.closed) return true;
+        if (this.points.length >= 3 && this.nearestPoint(e) === 0) {
+          this.close();
+          return true;
+        }
+        const hit = this.pick(e);
+        if (!hit) return true;
+        this.snapshot();
+        this.points = [...this.points, hit];
+        this.drawing = true;
+        this.lastScreen = this.canvasPos(e);
+        this.update();
+        return true;
+      }
+      const idx = this.nearestPoint(e);
+      if (idx >= 0) {
+        this.snapshot();
+        if (e.altKey) {
+          this.points = this.points.filter((_, i) => i !== idx);
+          if (this.points.length < 3) this.closed = false;
+          this.update();
+          return true;
+        }
+        this.dragIndex = idx;
+        return true;
+      }
+      const hit = this.pick(e);
+      if (!hit || this.points.length < 2) return true;
+      let bestSeg = 0;
+      let bd = Infinity;
+      const n = this.points.length;
+      for (let i = 0; i < (this.closed ? n : n - 1); i++) {
+        const d = distToSegment(hit.position, this.points[i].position, this.points[(i + 1) % n].position);
+        if (d < bd) {
+          bd = d;
+          bestSeg = i;
+        }
+      }
+      this.snapshot();
+      const pts = this.points.slice();
+      pts.splice(bestSeg + 1, 0, hit);
+      this.points = pts;
+      this.update();
+      return true;
+    },
+    move: (e: PointerEvent) => {
+      if (this.drawing) {
+        const s = this.canvasPos(e);
+        if (s.distanceTo(this.lastScreen) < 8) return;
+        const hit = this.pick(e);
+        if (!hit) return;
+        this.lastScreen = s;
+        this.points = [...this.points, hit];
+        this.update();
+      } else if (this.dragIndex >= 0) {
+        const hit = this.pick(e);
+        if (!hit) return;
+        const pts = this.points.slice();
+        pts[this.dragIndex] = hit;
+        this.points = pts;
+        this.update();
+      }
+    },
+    up: () => {
+      this.drawing = false;
+      this.dragIndex = -1;
+    },
+  };
+
+  // ---------------------------------------------------------------- disegno
+  update() {
+    if (!this.componentId || !this.query) {
+      this.onChange?.();
+      return;
+    }
+    this.dense = this.points.length >= 2 ? densifyPath(this.points, this.closed, this.query) : this.points.slice();
+    const objs = this.viewer.getComponentObjects(this.componentId);
+    const group = new Group();
+    if (objs) {
+      const geo = objs.mesh.geometry;
+      const pos = geo.getAttribute('position');
+      const idx = geo.getIndex()!;
+      const off = this.radius * 0.003;
+      const seq = this.closed && this.dense.length > 2 ? [...this.dense, this.dense[0]] : this.dense;
+      const pts: number[] = [];
+      const A = new Vector3(), B = new Vector3(), C = new Vector3();
+      for (const p of seq) {
+        const f = p.faceIndex;
+        A.fromBufferAttribute(pos, idx.getX(3 * f));
+        B.fromBufferAttribute(pos, idx.getX(3 * f + 1)).sub(A);
+        C.fromBufferAttribute(pos, idx.getX(3 * f + 2)).sub(A);
+        const n = B.cross(C).normalize();
+        pts.push(p.position[0] + n.x * off, p.position[1] + n.y * off, p.position[2] + n.z * off);
+      }
+      if (pts.length >= 6) {
+        const lg = new BufferGeometry().setAttribute('position', new BufferAttribute(new Float32Array(pts), 3));
+        const vis = new Line(lg, new LineBasicMaterial({ color: this.closed ? 0x4cff9a : 0xffa31a }));
+        const hid = new Line(lg.clone(), new LineBasicMaterial({ color: this.closed ? 0x4cff9a : 0xffa31a, depthTest: false, transparent: true, opacity: 0.3 }));
+        hid.renderOrder = 15;
+        group.add(vis, hid);
+      }
+      if (this.points.length) {
+        const r = this.radius * 0.011;
+        const markers = new InstancedMesh(new SphereGeometry(r, 10, 8), new MeshBasicMaterial({ depthTest: false, transparent: true }), this.points.length);
+        markers.renderOrder = 16;
+        const m = new Matrix4();
+        this.points.forEach((p, i) => {
+          markers.setMatrixAt(i, m.makeTranslation(p.position[0], p.position[1], p.position[2]));
+          markers.setColorAt(i, new Color(i === 0 ? 0x4cff9a : 0xffffff));
+        });
+        group.add(markers);
+      }
+    }
+    this.viewer.setComponentOverlay(this.componentId, 'path', group);
+    this.onChange?.();
+  }
+}
+
+function dist(a: Vec3, b: Vec3) {
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+}
+
+function distToSegment(p: Vec3, a: Vec3, b: Vec3) {
+  const ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  const ap = [p[0] - a[0], p[1] - a[1], p[2] - a[2]];
+  const L = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2] || 1;
+  const t = Math.max(0, Math.min(1, (ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / L));
+  return Math.hypot(ap[0] - ab[0] * t, ap[1] - ab[1] * t, ap[2] - ab[2] * t);
+}

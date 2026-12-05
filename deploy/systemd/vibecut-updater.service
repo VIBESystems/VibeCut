@@ -1,0 +1,10 @@
+[Unit]
+Description=VibeCut – agente di aggiornamento (esegue solo operazioni predefinite)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/node /opt/vibecut/current/server/updater.mjs process-request
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=vibecut-updater
+TimeoutStartSec=900

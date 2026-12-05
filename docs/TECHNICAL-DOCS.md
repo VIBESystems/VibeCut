@@ -1,0 +1,160 @@
+# VibeCut – Documentazione tecnica
+
+## Changelog della documentazione
+
+| Data | Versione | Modifica |
+|---|---|---|
+| 2026-12-05 | 1.0.0 | Fasi 2–10: architettura a versioni di geometria e operazioni, protocollo worker aggiornato, struttura del codice, progetti (IndexedDB), backend e deploy su Ubuntu, tutti i comandi di test; aggiunti `INSTALL.md`, `PHASE-2…10-REPORT.md`, `CHANGELOG.md`; `GEOMETRY-ENGINE.md` aggiornato con le modifiche della Fase 5. |
+| 2026-12-04 | 0.1.0 | Fase 1: struttura applicazione, viewer, import STL/OBJ/3MF, protocollo worker multi-modello, nuovi comandi e test; aggiunti `docs/VIEWER.md` e `docs/PHASE-1-REPORT.md`. |
+| 2026-12-04 | 0.0.1 | Prima stesura (Fase 0): architettura, moduli, protocollo worker, test. |
+
+---
+
+## 1. Panoramica
+
+VibeCut è una web application per la preparazione di modelli 3D alla stampa. Tutta l'elaborazione
+geometrica avviene **nel browser dell'utente** (Web Worker + WebAssembly): i modelli non vengono mai
+inviati al server. Il server (Ubuntu) distribuisce i file statici tramite Nginx e offre un piccolo
+backend di servizio (versione, aggiornamenti); i progetti sono salvati nel browser (IndexedDB).
+
+Stato: **versione 1.0.0, Fasi 0–10 completate** (rapporti in `docs/PHASE-*-REPORT.md`).
+
+## 2. Stack
+
+| Componente | Libreria | Licenza | Uso |
+|---|---|---|---|
+| UI | React 19 + TypeScript 7 | MIT / Apache-2.0 | app |
+| Build | Vite 8 | MIT | sviluppo |
+| Rendering | Three.js 0.187 | MIT | app |
+| Query spaziali | three-mesh-bvh 0.10 | MIT | app + worker |
+| Booleane, validazione, rimesh | manifold-3d 3.5.5 (WASM) | Apache-2.0 | worker |
+| Triangolazione 2D | earcut 3.2 | ISC | worker |
+| ZIP (3MF, esportazioni multiple) | fflate 0.8 | MIT | worker |
+| Riferimento 3MF nei test | @3mfconsortium/lib3mf 2.5 (WASM) | BSD-2-Clause | **solo test** |
+| IndexedDB in Node | fake-indexeddb 6 | Apache-2.0 | **solo test** |
+| Backend | solo moduli standard di Node ≥ 18 | — | server |
+
+MeshLib è escluso (licenza non commerciale). Nessuna dipendenza npm sul server.
+
+## 3. Struttura del codice
+
+```
+index.html / prototype.html      applicazione / prototipo della Fase 0
+src/
+  app/
+    App.tsx                      layout, servizi, scorciatoie, finestre (Nuovo, Esporta, Progetti, Informazioni, recupero)
+    AppContext.tsx               servizi condivisi
+    store/sceneStore.ts          documento (componenti, gruppi, extras), cronologia (≤100 stati), selezione, progetto
+    services/modelService.ts     worker ↔ viewer ↔ store: importazione, analisi, operazioni, componenti, esportazione
+    services/projectService.ts   progetti locali, salvataggio automatico, recupero (Fase 9)
+    tools/                       registro strumenti + Seleziona, Trasforma, Riparazione, Taglio planare,
+                                 Taglio lungo la superficie (surfacePathEditor), Incastri
+    components/                  TopBar, ToolPanel (+ Cronologia), ComponentsPanel, StatusBar,
+                                 ExportDialog, ProjectsDialog, AboutDialog, NumberField, icons
+  viewer/                        SceneViewer (cache GPU per geometria, gizmo, sezioni, overlay), AxesGizmo, sectionContour
+  model/                         (eseguito nel worker)
+    geometryStore.ts             versioni di geometria immutabili (id), prepareGeometry / restoreGeometry
+    operations.ts                registro delle operazioni (`registerOperation`, `OperationRegistry`)
+    repairOps, cutOps, surfaceCutOps, connectorOps, exportOps, projectOps  operazioni
+    projectDb.ts                 archivio IndexedDB dei progetti
+    ingest.ts, analysis.ts, planeMath.ts
+  engine/                        motore puro TS (worker e Node) – vedi GEOMETRY-ENGINE.md
+    io/                          importatori STL/OBJ/3MF, esportatori STL/OBJ/3MF
+    repair/                      diagnosi e riparazione
+  worker/                        protocol.ts, geometryWorker.ts, client.ts
+  path/, prototype/, testing/    strumento percorso, prototipo Fase 0, modelli procedurali
+server/
+  index.mjs                      backend: /api/health, /api/version, /api/auth/*, /api/updates/*
+  updater.mjs                    agente di aggiornamento (root) e CLI
+deploy/                          install.sh, unità systemd, template Nginx, env di esempio, logrotate, CLI
+scripts/                         test (run-*-tests), release.mjs, test-ubuntu-docker.sh, generatori di modelli
+```
+
+Livelli: **UI** (`app/`, `viewer/`) → **servizi** → **worker** (`model/`) → **motore** (`engine/`). La UI
+non importa il motore per calcoli O(n): passa sempre dal worker.
+
+## 4. Modello dei dati
+
+- **Geometrie** (worker): versioni immutabili identificate da `geometryId` (`g-<sessione>-<n>`, senza
+  `crypto.randomUUID`, non disponibile via HTTP). Ogni operazione crea nuove versioni; le originali
+  restano intatte. Indice = indice riordinato dal BVH (invariante).
+- **Documento** (UI): `SceneDoc {components, groups, extras}`; ogni `ComponentDoc` riferisce una
+  geometria per id e ha nome, colore, materiale, visibilità, trasformazione (+ originale), gruppo,
+  `meta` (facce di taglio, incastri, ruolo). Stati immutabili: annulla/ripeti e cronologia spostano un
+  cursore; le geometrie condivise tra stati non sono duplicate.
+- **Raccolta delle geometrie**: dopo ogni modifica il worker trattiene (`retain`) solo le geometrie
+  referenziate dalla cronologia (comprese quelle di partenza degli incastri).
+- **Progetti** (IndexedDB, store `geometries` + `projects`): ogni geometria scritta una volta e
+  condivisa; radici BVH salvate (il ripristino non riordina i triangoli); cronologia completa salvata
+  come unico valore (riferimenti condivisi conservati). Salvataggio automatico `__autosave__`.
+
+## 5. Protocollo del worker (`src/worker/protocol.ts`)
+
+| Richiesta | Risposta |
+|---|---|
+| `import {buffer, fileName, unitScale}` | `imported {format, objects[], ms, memory}` |
+| `fetch {geometryId}` | `fetched {geometry}` (buffer per il viewer) |
+| `analyze {geometryId, selfIntersections}` | `analyzed {analysis}` |
+| `op {op}` | `opDone {geometries[], data, ms, memory}` |
+| `retain {keep[]}` | `retained {released[], memory}` |
+| `cut {geometryId, path, …}` | `cutDone {parts[], loop, report, ms}` (prototipo) |
+
+Operazioni (`op.type`): `scale`, `bakeTransform`, `repair`, `planeCut`, `surfaceCut`, `connectors`,
+`export`, `projectSave`, `projectLoad`, `projectList`, `projectRename`, `projectDelete`, `projectStorage`.
+Ogni richiesta può emettere `progress {stage}`; gli errori arrivano come `error {code?, message, where?}`
+con testo comprensibile per l'utente.
+
+## 6. Backend e deploy
+
+Vedi `docs/INSTALL.md`. In sintesi: Nginx serve `/opt/vibecut/current/app` e inoltra `/api/` al backend
+(`127.0.0.1:8787`, utente `vibecut`, systemd). Il backend non esegue comandi: per gli aggiornamenti
+scrive una richiesta JSON che `vibecut-updater.path` passa all'agente root (`server/updater.mjs`), il
+quale applica pacchetti sequenziali con backup, cambio atomico del link `current`, controllo di salute
+e ripristino automatico. Sessioni amministratore: token in cookie HttpOnly/SameSite=Strict, salvati sul
+server solo come hash SHA-256; password con scrypt; 5 tentativi al minuto per IP.
+
+## 7. Convenzioni
+
+- Unità: millimetri (3MF convertito dalla sua unità; STL/OBJ secondo l'unità scelta all'import). Z in alto.
+- Mesh: triangoli CCW visti dall'esterno.
+- Selettori di `useScene`: valori primitivi o riferimenti già presenti nello stato (mai oggetti nuovi).
+- Percorsi dell'app relativi (`base: './'`): funziona anche sotto un sottopercorso del reverse proxy.
+- Versione: `package.json` (SemVer), iniettata come `__APP_VERSION__`; `CHANGELOG.md` per i pacchetti.
+
+## 8. Comandi
+
+| Comando | Descrizione |
+|---|---|
+| `npm install` | dipendenze |
+| `npm run gen-models[:xl]` | modelli di test in `public/models/` |
+| `npm test` | typecheck + tutte le suite (sotto) |
+| `npm run test:model` / `test:repair` / `test:planecut` / `test:surfacecut` / `test:connectors` / `test:components` / `test:export` / `test:project` / `test:server` / `test:engine` / `test:io` | suite delle Fasi 2–10, motore Fase 0, importazione |
+| `bash scripts/test-ubuntu-docker.sh [pacchetto] [--keep]` | installazione e aggiornamenti in Ubuntu 24.04 (Docker + systemd) |
+| `npm run release -- [patch\|minor\|major] [--first]` | pacchetto `release/vibecut-X.Y.Z.tar.gz` |
+| `npm run build` | build statica in `dist/` |
+| `npm run dev` | server di sviluppo (avviato dall'utente) |
+
+`test:components` richiede `test-output/bambu/proj.3mf` creato con Bambu Studio (vedi PHASE-7-REPORT).
+
+---
+
+## Changelog dell'applicazione
+
+### 1.0.0 – 2026-12-05 – Fasi 2–10
+- Fase 2: geometrie a versioni immutabili, trasformazioni (gizmo e valori numerici), unità, annulla/ripeti.
+- Fase 3: analisi (fori, non-manifold, orientamento, cavità, degeneri, auto-intersezioni) e riparazioni automatiche/manuali.
+- Fase 4: taglio planare con anteprima della sezione e chiusura verificata.
+- Fase 5: taglio lungo la superficie nell'applicazione (editor del percorso, percorsi salvati).
+- Fase 6: incastri e connettori (cilindro, cono, rettangolo, poligono; maschio/femmina o perno separato) con verifiche di interferenza.
+- Fase 7: componenti, gruppi, colori, materiali 3MF (anche colori Bambu Studio all'importazione).
+- Fase 8: esportazione STL / OBJ+MTL / 3MF (selezione, file separati, appoggio sul piatto, verifica).
+- Fase 9: progetti in IndexedDB, salvataggio automatico, recupero dopo chiusura, cronologia.
+- Fase 10: backend di servizio, installazione su Ubuntu (systemd, Nginx), aggiornamenti versionati con backup e ripristino, finestra Informazioni e aggiornamenti.
+
+### 0.1.0 – 2026-12-04 – Fase 1
+- Nuova applicazione: barra superiore, pannello strumenti, pannello componenti/proprietà, barra di stato, layout responsivo.
+- Viewer multi-componente, import STL/OBJ/3MF, analisi automatica nel worker, registro strumenti.
+- Prototipo della Fase 0 spostato su `/prototype.html`.
+
+### 0.0.1 – 2026-12-04 – Fase 0
+- Visualizzatore STL, disegno sulla superficie, motore di taglio non planare con verifiche complete, elaborazione in Web Worker, suite di test headless.

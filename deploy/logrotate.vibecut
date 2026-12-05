@@ -1,0 +1,8 @@
+/var/lib/vibecut/updater/update.log {
+    monthly
+    rotate 12
+    compress
+    missingok
+    notifempty
+    copytruncate
+}

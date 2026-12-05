@@ -1,0 +1,199 @@
+/**
+ * Test Fase 5 – taglio aderente alla superficie integrato nell'applicazione.
+ * Usa la stessa operazione del worker (`surfaceCut`) e verifica la robustezza:
+ * ogni taglio deve produrre solidi validi OPPURE un errore comprensibile.
+ *   npm run test:surfacecut
+ */
+import { BufferAttribute, BufferGeometry } from 'three';
+import { MeshBVH } from 'three-mesh-bvh';
+import { initManifold } from '../src/engine/manifoldAdapter';
+import type { SurfacePoint, Vec3 } from '../src/engine/types';
+import { GeometryStore, type GeometryRecord } from '../src/model/geometryStore';
+import { runOperation } from '../src/model/operations';
+import '../src/model/registerAllOperations';
+import type { SurfaceCutData } from '../src/model/surfaceCutOps';
+import { densifyPath, smoothPath } from '../src/path/pathOps';
+import { createSurfaceQuery, type SurfaceQuery } from '../src/path/surfaceQuery';
+import { ringByRays, TEST_CASES } from '../src/testing/testCases';
+import { assert, loadModel, Suite } from './lib/harness';
+
+const T = new Suite('Fase 5 – taglio lungo la superficie');
+const wasm = await initManifold();
+const store = new GeometryStore();
+const ctx = { store, manifold: async () => wasm, progress: () => {} };
+
+const queryOf = (rec: GeometryRecord): SurfaceQuery => {
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(rec.mesh.positions as Float32Array, 3));
+  g.setIndex(new BufferAttribute(rec.mesh.indices, 1));
+  const bvh = MeshBVH.deserialize({ version: 1, roots: rec.bvhRoots, index: rec.mesh.indices, indirectBuffer: null } as never, g, { setIndex: false });
+  return createSurfaceQuery(g, bvh);
+};
+const solid = (d: SurfaceCutData['analyses'][number]) => d.topology.closed && d.manifold.ok && d.invertedShells === 0 && d.topology.inconsistentOrientationEdges === 0;
+
+async function cut(rec: GeometryRecord, path: SurfacePoint[]) {
+  try {
+    const out = await runOperation({ type: 'surfaceCut', geometryId: rec.id, path, checkSelfIntersections: true }, ctx);
+    const data = out.data as unknown as SurfaceCutData;
+    return { ok: true as const, out, data };
+  } catch (e) {
+    return { ok: false as const, message: (e as Error).message, type: (e as Error).constructor.name };
+  }
+}
+
+const std = store.create(loadModel('humanoid-standard.stl'), 'standard');
+const qStd = queryOf(std);
+const V0 = std.stats.volume;
+
+await T.step('spalla (T1) tramite l\'operazione dell\'applicazione: 2 solidi validi + superficie di taglio', async () => {
+  const t1 = TEST_CASES.find((t) => t.id === 'T1-spalla')!;
+  const r = await cut(std, densifyPath(t1.buildControlPoints(qStd), true, qStd));
+  assert(r.ok, r.ok ? '' : r.message);
+  assert(r.data.analyses.every(solid) && r.out.geometries.length === 2, 'parti non valide');
+  const vol = r.out.geometries.reduce((s, g) => s + g.stats.volume, 0);
+  assert(Math.abs(vol - V0) / V0 < 1e-6, 'volume');
+  assert(r.data.cutFace.area > 10 && r.data.cutFace.indices.length > 0, 'cutFace');
+  return `staccata ${r.out.geometries[0].stats.volume.toFixed(1)} mm³; superficie di taglio ${r.data.cutFace.area.toFixed(1)} mm²`;
+});
+
+await T.step('zona concava: anello che passa nel fondo dell\'ascella', async () => {
+  // piano più inclinato verso il torso: il contorno scende nella piega concava
+  const ctrl = ringByRays(qStd, [15.5, 0, 74.5], [0.995, 0, 0.1], 48);
+  const r = await cut(std, densifyPath(ctrl, true, qStd));
+  if (r.ok) {
+    assert(r.data.analyses.every(solid), 'parti non valide');
+    const alt = r.data.report.warnings.find((w) => w.startsWith('Superficie di taglio'));
+    return `valido${alt ? ' (' + alt + ')' : ''}`;
+  }
+  assert(/non supera|Il percorso|superficie/.test(r.message), r.message);
+  return 'rifiutato con messaggio: ' + r.message.slice(0, 120);
+});
+
+await T.step('superficie irregolare (T2) e zona complessa (T3)', async () => {
+  const res: string[] = [];
+  for (const id of ['T2-coscia-irregolare', 'T3-cintura-complessa']) {
+    const tc = TEST_CASES.find((t) => t.id === id)!;
+    const r = await cut(std, densifyPath(tc.buildControlPoints(qStd), true, qStd));
+    assert(r.ok && r.data.analyses.every(solid), r.ok ? 'non valido' : r.message);
+    res.push(`${id}: ${r.out.geometries.map((g) => g.stats.volume.toFixed(0)).join('+')}`);
+  }
+  return res.join('; ');
+});
+
+await T.step('percorso complesso: anello a zig-zag ad alta frequenza attorno alla coscia', async () => {
+  const ctrl = ringByRays(qStd, [8.2, 0.6, 34], [-2, -1, 20], 120, (t) => 0.35 * Math.sin(15 * t));
+  const r = await cut(std, densifyPath(ctrl, true, qStd));
+  if (r.ok) {
+    assert(r.data.analyses.every(solid), 'parti non valide');
+    return `valido, contorno ${r.data.report.path.loopVertices} vertici`;
+  }
+  return 'rifiutato con messaggio: ' + r.message.slice(0, 140);
+});
+
+await T.step('contorni ravvicinati: anello "a clessidra" quasi chiuso su sé stesso', async () => {
+  const ctrl = ringByRays(qStd, [0, 0, 57], [0, 0, 1], 64, (t) => 0.9 * Math.exp(-((t - Math.PI) ** 2) * 8));
+  const r = await cut(std, densifyPath(ctrl, true, qStd));
+  if (r.ok) {
+    assert(r.data.analyses.every(solid), 'parti non valide');
+    return 'valido';
+  }
+  assert(r.message.length > 20, r.message);
+  return 'rifiutato: ' + r.message.slice(0, 140);
+});
+
+await T.step('zona sottile: anello attorno a un\'aletta di 0,8 mm', async () => {
+  const block = wasm.Manifold.cube([30, 30, 10], false);
+  const fin = wasm.Manifold.cube([0.8, 20, 25], false).translate([14.6, 5, 9.5]);
+  const u = block.add(fin);
+  const mm = u.getMesh();
+  const rec = store.create({ positions: new Float32Array(mm.vertProperties), indices: new Uint32Array(mm.triVerts) }, 'aletta');
+  [block, fin, u].forEach((m: { delete(): void }) => m.delete());
+  const q = queryOf(rec);
+  const ctrl = ringByRays(q, [15, 15, 22], [0, 0, 1], 40, () => 0, 30);
+  const r = await cut(rec, densifyPath(ctrl, true, q));
+  if (r.ok) {
+    assert(r.data.analyses.every(solid), 'parti non valide');
+    return `valido: aletta staccata ${r.out.geometries[0].stats.volume.toFixed(2)} mm³`;
+  }
+  return 'rifiutato: ' + r.message.slice(0, 140);
+});
+
+await T.step('percorso che non separa (toro): errore comprensibile con indicazione', async () => {
+  const tor = store.create(loadModel('torus.stl'), 'toro');
+  const q = queryOf(tor);
+  const r = await cut(tor, densifyPath(ringByRays(q, [20, 0, 0], [0, 1, 0], 32), true, q));
+  assert(!r.ok && /circondare completamente/.test(r.message), r.ok ? 'accettato!' : r.message);
+  return r.message.slice(0, 120);
+});
+
+await T.step('mesh non chiusa: taglio rifiutato, nessuna geometria prodotta', async () => {
+  const I = std.mesh.indices;
+  const tris: number[] = [];
+  // buchi lontani dalla spalla (piedi): la mesh non è chiusa ma il percorso è costruibile
+  const P = std.mesh.positions;
+  for (let f = 0; f < I.length / 3; f++) if (!(P[3 * I[3 * f] + 2] < 3 && f % 3 === 0)) tris.push(I[3 * f], I[3 * f + 1], I[3 * f + 2]);
+  const open = store.create({ positions: std.mesh.positions, indices: new Uint32Array(tris) }, 'aperta');
+  const q = queryOf(open);
+  const before = store.size;
+  const t1 = TEST_CASES.find((t) => t.id === 'T1-spalla')!;
+  const r = await cut(open, densifyPath(t1.buildControlPoints(q), true, q));
+  assert(!r.ok && store.size === before, r.ok ? 'accettato!' : 'geometrie create');
+  return r.message.slice(0, 120);
+});
+
+await T.step('alta densità (590k triangoli): spalla e collo', async () => {
+  const hi = store.create(loadModel('humanoid-high.stl'), 'alta');
+  const q = queryOf(hi);
+  const t0 = performance.now();
+  const res: string[] = [];
+  for (const id of ['T4-spalla-alta-densita', 'T5-collo-alta-densita']) {
+    const tc = TEST_CASES.find((t) => t.id === id)!;
+    const r = await cut(hi, densifyPath(tc.buildControlPoints(q), true, q));
+    assert(r.ok && r.data.analyses.every(solid), r.ok ? 'non valido' : r.message);
+    res.push(r.out.geometries[0].stats.volume.toFixed(0));
+  }
+  return `staccate ${res.join(' / ')} mm³ in ${((performance.now() - t0) / 1000).toFixed(1)} s`;
+});
+
+await T.step('campione di 40 anelli casuali: solo solidi validi o errori comprensibili', async () => {
+  let seed = 4242;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  // centri nelle zone anatomiche con asse plausibile (direzione dell'arto) perturbato fino a ~30°
+  const zones: [Vec3, Vec3][] = [
+    [[14.9, 0, 76], [0.97, 0, 0.25]], [[-17, 0, 82], [-0.75, 0.05, 0.65]], [[8.2, 0.6, 34], [-0.1, -0.05, 1]], [[-8.2, 0.6, 34], [0.1, -0.05, 1]],
+    [[0, 0, 57], [0, 0, 1]], [[0, 0.5, 89], [0, 0, 1]], [[28.5, 2, 52], [0.2, 0.35, -0.9]], [[-33, 4, 100], [-0.3, 0.2, 0.93]], [[9, 1.5, 15], [0, -0.05, 1]], [[22, 0.5, 66], [0.48, 0.04, -0.87]],
+  ];
+  let ok = 0, rejected = 0, skipped = 0, alt = 0;
+  const reasons = new Map<string, number>();
+  for (let i = 0; i < 40; i++) {
+    const [c, ax] = zones[i % zones.length];
+    const center: Vec3 = [c[0] + (rnd() - 0.5) * 2, c[1] + (rnd() - 0.5) * 1.5, c[2] + (rnd() - 0.5) * 3];
+    const axis: Vec3 = [ax[0] + (rnd() - 0.5) * 0.6, ax[1] + (rnd() - 0.5) * 0.6, ax[2] + (rnd() - 0.5) * 0.6];
+    const amp = rnd() * 0.4;
+    const freq = 1 + Math.floor(rnd() * 5);
+    let ctrl: SurfacePoint[];
+    try {
+      ctrl = ringByRays(qStd, center, axis, 36, (t) => amp * Math.sin(freq * t), 20);
+    } catch {
+      skipped++;
+      continue;
+    }
+    if (rnd() < 0.5) ctrl = smoothPath(ctrl, true, qStd, 3);
+    const r = await cut(std, densifyPath(ctrl, true, qStd));
+    if (r.ok) {
+      assert(r.data.analyses.every(solid), `anello ${i}: accettato ma non valido`);
+      const vol = r.out.geometries.reduce((s, g) => s + g.stats.volume, 0);
+      assert(Math.abs(vol - V0) / V0 < 1e-5, `anello ${i}: volume`);
+      if (r.data.report.warnings.some((w) => w.startsWith('Superficie di taglio'))) alt++;
+      ok++;
+    } else {
+      assert(r.type === 'Error' && r.message.length > 30, `anello ${i}: errore non gestito ${r.type}: ${r.message}`);
+      const key = r.message.split('.')[0].slice(0, 60);
+      reasons.set(key, (reasons.get(key) ?? 0) + 1);
+      rejected++;
+    }
+  }
+  return `${ok} validi (${alt} con superficie alternativa), ${rejected} rifiutati, ${skipped} anelli non costruibili. Motivi: ${[...reasons].map(([k, n]) => `${n}× ${k}`).join(' | ')}`;
+});
+
+T.finish('surfacecut-results.json');
