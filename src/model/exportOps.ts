@@ -16,6 +16,8 @@ export interface ExportRequestItem {
   color: string;
   materialName?: string;
   group?: { id: string; name: string } | null;
+  /** filamento base del componente (1 = primo) */
+  filament?: number;
 }
 
 declare module './operations' {
@@ -34,6 +36,8 @@ declare module './operations' {
       placement?: 'relative' | 'bed';
       /** con 'bed': centro della bounding box dell'esportazione portato in questo punto XY (es. centro del piatto) */
       bedCenter?: [number, number] | null;
+      /** colori dei filamenti del progetto: con `colors`, 3MF e OBJ portano i colori per triangolo */
+      filaments?: string[];
     };
   }
 }
@@ -56,7 +60,12 @@ export interface ExportData {
 registerOperation('export', async (req, { store, manifold, progress }) => {
   if (!req.items.length) throw new Error('Nessun componente da esportare.');
   const wasm = await manifold();
-  const items: ExportItem[] = req.items.map((r) => ({ name: r.name, mesh: store.get(r.geometryId).mesh, matrix: r.matrix, color: r.color, materialName: r.materialName, group: r.group }));
+  const items: ExportItem[] = req.items.map((r) => {
+    const g = store.get(r.geometryId);
+    return { name: r.name, mesh: g.mesh, matrix: r.matrix, color: r.color, materialName: r.materialName, group: r.group, faceColors: g.faceColors, filament: r.filament };
+  });
+  const paint = req.colors && req.filaments ? { filaments: req.filaments } : null;
+  const anyPaint = items.some((it) => it.faceColors || it.filament);
   if (req.placement === 'bed') {
     // quota minima dell'intera esportazione (coordinate mondo)
     let zmin = Infinity;
@@ -99,14 +108,14 @@ registerOperation('export', async (req, { store, manifold, progress }) => {
       warnings.push(msg);
     }
   }
-  if (req.format === 'stl' && req.colors) warnings.push('Il formato STL non supporta colori e materiali: esportata solo la geometria.');
+  if (req.format === 'stl' && req.colors) warnings.push(anyPaint ? 'Il formato STL non supporta colori: i colori per lo slicer sono stati persi. Per la stampa multicolore esportare in 3MF.' : 'Il formato STL non supporta colori e materiali: esportata solo la geometria.');
   progress('Scrittura del file');
   const base = safeName(req.baseName);
   const one = (list: ExportItem[], name: string): ExportFile[] => {
     if (req.format === 'stl') return [{ name: `${name}.stl`, data: writeSTL(list) }];
-    if (req.format === '3mf') return [{ name: `${name}.3mf`, data: write3MF(req.colors ? list : list.map((l) => ({ ...l, color: '#CCCCCC', materialName: undefined })), { title: name, application: 'VibeCut' }) }];
+    if (req.format === '3mf') return [{ name: `${name}.3mf`, data: write3MF(req.colors ? list : list.map((l) => ({ ...l, color: '#CCCCCC', materialName: undefined })), { title: name, application: 'VibeCut', paint }) }];
     const mtl = req.colors ? `${name}.mtl` : null;
-    const r = writeOBJ(list, mtl);
+    const r = writeOBJ(list, mtl, paint);
     return r.mtl ? [{ name: `${name}.obj`, data: r.obj }, { name: mtl!, data: r.mtl }] : [{ name: `${name}.obj`, data: r.obj }];
   };
   let files: ExportFile[];

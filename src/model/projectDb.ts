@@ -10,6 +10,10 @@ import { restoreGeometry } from './geometryStore';
  *    da progetti, salvataggi automatici e stati della cronologia.
  *    Le radici del BVH vengono conservate: ricostruirlo cambierebbe l'ordine dei
  *    triangoli (gli indici di faccia memorizzati nei percorsi diventerebbero errati).
+ *    Dalla 1.2.0 la mesh è scritta a parte (`mesh:<meshId>`) e le versioni di geometria
+ *    contengono solo etichetta, riferimento alla mesh e colori per triangolo: le versioni
+ *    dipinte della stessa mesh non la duplicano. Le voci delle versioni precedenti (mesh
+ *    inclusa nella voce) restano leggibili.
  *  - `projects`: documento, cronologia completa, impostazioni e id delle geometrie.
  *    La cronologia è salvata come un unico valore: la serializzazione strutturata
  *    conserva i riferimenti condivisi tra gli stati (niente duplicazioni).
@@ -18,14 +22,20 @@ export const AUTOSAVE_ID = '__autosave__';
 const DB_NAME = 'vibecut';
 const DB_VERSION = 1;
 
+/** Voce dell'archivio: versione di geometria (formato 1.2.0: solo riferimento alla mesh e colori), mesh (`mesh:<meshId>`) o versione con mesh inclusa (formato 1.0/1.1). */
 export interface StoredGeometry {
   id: string;
   label: string;
-  positions: Float32Array;
-  indices: Uint32Array;
-  bvhRoots: ArrayBuffer[];
+  positions?: Float32Array;
+  indices?: Uint32Array;
+  bvhRoots?: ArrayBuffer[];
+  /** chiave della voce con la mesh (`mesh:<meshId>`) */
+  meshKey?: string;
+  faceColors?: Uint8Array | null;
   bytes: number;
 }
+
+export const MESH_PREFIX = 'mesh:';
 
 export interface ProjectRecord {
   id: string;
@@ -83,19 +93,31 @@ export async function saveProject(store: GeometryStore, p: { id: string; name: s
   const gs = tx.objectStore('geometries');
   let written = 0;
   let bytes = 0;
+  const keys = new Set<string>(p.geometryIds);
+  const meshDone = new Set<string>();
   for (const id of p.geometryIds) {
     const r: GeometryRecord = store.get(id);
-    const b = r.mesh.positions.byteLength + r.mesh.indices.byteLength + r.bvhRoots.reduce((s, x) => s + x.byteLength, 0);
-    bytes += b;
+    const meshKey = MESH_PREFIX + r.meshId;
+    keys.add(meshKey);
+    const fc = r.faceColors?.byteLength ?? 0;
+    bytes += fc;
+    if (!meshDone.has(meshKey)) {
+      meshDone.add(meshKey);
+      const mb = r.mesh.positions.byteLength + r.mesh.indices.byteLength + r.bvhRoots.reduce((s, x) => s + x.byteLength, 0);
+      bytes += mb;
+      if (!existing.has(meshKey)) {
+        gs.put({ id: meshKey, label: r.label, positions: r.mesh.positions as Float32Array, indices: r.mesh.indices, bvhRoots: r.bvhRoots, bytes: mb } satisfies StoredGeometry);
+        existing.add(meshKey);
+      }
+    }
     if (existing.has(id)) continue;
-    const rec: StoredGeometry = { id, label: r.label, positions: r.mesh.positions as Float32Array, indices: r.mesh.indices, bvhRoots: r.bvhRoots, bytes: b };
-    gs.put(rec);
+    gs.put({ id, label: r.label, meshKey, faceColors: r.faceColors, bytes: fc } satisfies StoredGeometry);
     written++;
   }
   const ps = tx.objectStore('projects');
   const prev = (await reqP(ps.get(p.id) as IDBRequest<ProjectRecord | undefined>)) ?? null;
   const now = Date.now();
-  const rec: ProjectRecord = { id: p.id, name: p.name, createdAt: prev?.createdAt ?? now, updatedAt: now, state: p.state, geometryIds: p.geometryIds, components: p.components, bytes, appVersion: p.appVersion };
+  const rec: ProjectRecord = { id: p.id, name: p.name, createdAt: prev?.createdAt ?? now, updatedAt: now, state: p.state, geometryIds: [...keys], components: p.components, bytes, appVersion: p.appVersion };
   ps.put(rec);
   await txDone(tx);
   return { written, bytes, updatedAt: now };
@@ -110,7 +132,9 @@ export async function loadProject(store: GeometryStore, id: string) {
   const gs = tx.objectStore('geometries');
   const missing: string[] = [];
   const info: Record<string, { label: string; stats: GeometryRecord['stats'] }> = {};
+  const meshes = new Map<string, StoredGeometry>();
   for (const gid of rec.geometryIds) {
+    if (gid.startsWith(MESH_PREFIX)) continue; // mesh: lette quando servono
     if (store.has(gid)) {
       const r = store.get(gid);
       info[gid] = { label: r.label, stats: r.stats };
@@ -121,7 +145,27 @@ export async function loadProject(store: GeometryStore, id: string) {
       missing.push(gid);
       continue;
     }
-    const r = store.add(restoreGeometry(g.id, { positions: g.positions, indices: g.indices }, g.bvhRoots, g.label));
+    let r: GeometryRecord;
+    if (g.positions && g.indices && g.bvhRoots) {
+      r = store.add(restoreGeometry(g.id, { positions: g.positions, indices: g.indices }, g.bvhRoots, g.label, g.id, g.faceColors ?? null));
+    } else {
+      const meshKey = g.meshKey ?? '';
+      const meshId = meshKey.slice(MESH_PREFIX.length);
+      const shared = store.findByMesh(meshId);
+      if (shared) r = store.add(restoreGeometry(g.id, shared.mesh, shared.bvhRoots, g.label, meshId, g.faceColors ?? null, shared));
+      else {
+        let m = meshes.get(meshKey);
+        if (!m) {
+          m = await reqP(gs.get(meshKey) as IDBRequest<StoredGeometry | undefined>);
+          if (m) meshes.set(meshKey, m);
+        }
+        if (!m?.positions || !m.indices || !m.bvhRoots) {
+          missing.push(meshKey);
+          continue;
+        }
+        r = store.add(restoreGeometry(g.id, { positions: m.positions, indices: m.indices }, m.bvhRoots, g.label, meshId, g.faceColors ?? null));
+      }
+    }
     info[gid] = { label: r.label, stats: r.stats };
   }
   if (missing.length) throw new Error(`Progetto danneggiato: ${missing.length} geometrie mancanti nell'archivio locale.`);
@@ -175,7 +219,8 @@ export async function collectGarbage() {
 
 export async function storageInfo() {
   const db = await openDb();
-  const geoms = await reqP(db.transaction('geometries').objectStore('geometries').getAll() as IDBRequest<StoredGeometry[]>);
+  const all = await reqP(db.transaction('geometries').objectStore('geometries').getAll() as IDBRequest<StoredGeometry[]>);
+  const geoms = all.filter((g) => !g.id.startsWith(MESH_PREFIX));
   const est = typeof navigator !== 'undefined' && navigator.storage?.estimate ? await navigator.storage.estimate() : null;
-  return { geometries: geoms.length, bytes: geoms.reduce((s, g) => s + g.bytes, 0), quota: est?.quota ?? null, usage: est?.usage ?? null };
+  return { geometries: geoms.length, bytes: all.reduce((s, g) => s + g.bytes, 0), quota: est?.quota ?? null, usage: est?.usage ?? null };
 }

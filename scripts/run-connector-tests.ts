@@ -6,7 +6,7 @@ import { BufferAttribute, BufferGeometry } from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
 import type { ConnectorParams } from '../src/engine/connectors';
 import { footprintRadius } from '../src/engine/connectors';
-import { autoPlace, clearanceAt } from '../src/engine/connectorPlacement';
+import { autoLayout, autoPlace, clearanceAt } from '../src/engine/connectorPlacement';
 import { initManifold } from '../src/engine/manifoldAdapter';
 import type { IndexedMesh, Vec3 } from '../src/engine/types';
 import type { ConnectorData } from '../src/model/connectorOps';
@@ -186,6 +186,35 @@ await T.step('parametri non validi: errore esplicito', async () => {
   const r = await conn(low, high, [{ point: [20, 15, 12], axis: [0, 0, 1] }], { ...base, shape: 'cone', diameter: 3, tipDiameter: 4 });
   assert(!r.ok && /cono/.test(r.message), r.ok ? 'accettato!' : r.message);
   return r.message;
+});
+
+await T.step('1.2.0 – disposizione automatica su un taglio verticale: perni orizzontali, allineati e numero in base alla faccia', async () => {
+  // barra 80 (X) × 20 (Y) × 30 (Z) tagliata da un piano verticale (normale X) → faccia 20 × 30 nel piano YZ
+  const bM = wasm.Manifold.cube([80, 20, 30], false);
+  const mm = bM.getMesh();
+  const b = store.create({ positions: new Float32Array(mm.vertProperties), indices: new Uint32Array(mm.triVerts) }, 'barra');
+  bM.delete();
+  const cut = await runOperation({ type: 'planeCut', geometryId: b.id, planes: [{ normal: [1, 0, 0], offset: 40 }], keep: 'both', splitDisconnected: false }, ctx);
+  const d = cut.data as unknown as PlaneCutData;
+  const face = d.cutFaces[0][0];
+  assert(Math.abs(Math.abs(face.normal[0]) - 1) < 1e-9, `normale ${face.normal}`);
+  const fr = footprintRadius(base);
+  const opt = { minClearance: 1 + fr, minSpacing: 2 * fr + 0.4 };
+  const auto = autoLayout(face, face.normal, { count: 'auto', ...opt });
+  const vert = autoLayout(face, face.normal, { count: 2, direction: [0, 0, 1], ...opt });
+  const hor = autoLayout(face, face.normal, { count: 2, direction: [0, 1, 0], ...opt });
+  const spread = (pts: Vec3[], k: number) => Math.max(...pts.map((p) => p[k])) - Math.min(...pts.map((p) => p[k]));
+  // automatico: lungo il lato più lungo (Z, 30 mm) · verticale: in Z · orizzontale: in Y
+  assert(auto.count >= 2 && spread(auto.points, 2) > 10 && spread(auto.points, 1) < 1.5, `auto ${JSON.stringify(auto.points)}`);
+  assert(spread(vert.points, 2) > 10 && spread(vert.points, 1) < 1.5, `verticale ${JSON.stringify(vert.points)}`);
+  assert(spread(hor.points, 1) > 6 && spread(hor.points, 2) < 1.5, `orizzontale ${JSON.stringify(hor.points)}`);
+  assert([...auto.points, ...vert.points, ...hor.points].every((p) => Math.abs(p[0] - 40) < 1e-6), 'punti sulla faccia');
+  // i perni si creano davvero lungo X (asse = normale della faccia)
+  const [ga, gb] = cut.geometries;
+  const r = await runOperation({ type: 'connectors', geometryA: ga.id, geometryB: gb.id, placements: hor.points.map((p) => ({ point: p, axis: face.normal })), params: base }, ctx);
+  const cd = r.data as unknown as ConnectorData;
+  assert(cd.checks.every((c) => c.ok), 'verifiche');
+  return `auto: ${auto.count} perni (lunghezza utile ${auto.usableLength.toFixed(1)} mm) · verticale ΔZ ${spread(vert.points, 2).toFixed(1)} · orizzontale ΔY ${spread(hor.points, 1).toFixed(1)} · ${cd.checks.length} perni orizzontali (asse X) creati e verificati`;
 });
 
 T.finish('connector-results.json');

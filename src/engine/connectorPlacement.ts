@@ -192,3 +192,117 @@ export function autoPlace(face: FaceMesh, axis: Vec3, count: number, minClearanc
   if (chosen.length < count) warnings.push(`Spazio sufficiente solo per ${chosen.length} incastri su ${count} con le distanze richieste.`);
   return { points: chosen.map((c) => c.p), clearance: chosen.map((c) => c.clr), warnings };
 }
+
+export interface LayoutOptions {
+  /** numero di incastri, o 'auto' (in base alla lunghezza utile della faccia, 1–3) */
+  count: number | 'auto';
+  /** direzione lungo cui allinearli (spazio della mesh); null = lato più lungo della faccia */
+  direction?: Vec3 | null;
+  minClearance: number;
+  minSpacing: number;
+  partnerFace?: FaceMesh;
+}
+
+export interface LayoutResult extends PlacementResult {
+  /** numero scelto (utile con 'auto') */
+  count: number;
+  /** direzione di allineamento usata (spazio della mesh) */
+  direction: Vec3;
+  /** lunghezza utile della faccia lungo la direzione (mm) */
+  usableLength: number;
+}
+
+/**
+ * Disposizione automatica (1.2.0): gli incastri vengono allineati lungo la faccia di
+ * taglio — sul lato più lungo della faccia (analisi delle direzioni principali) o in
+ * una direzione scelta — e distribuiti in modo uniforme sulla lunghezza utile
+ * (punti abbastanza lontani dal bordo, anche sulla faccia della parte compagna).
+ * L'asse di inserimento resta quello richiesto (normale della faccia di taglio).
+ */
+export function autoLayout(face: FaceMesh, axis: Vec3, o: LayoutOptions): LayoutResult {
+  const f = faceFrame(face, axis);
+  const F = new Face2D(face, f);
+  const G = o.partnerFace ? new Face2D(o.partnerFace, f) : null;
+  const warnings: string[] = [];
+  const step = Math.max(Math.sqrt(F.area / 4000), 1e-3);
+  const cand: { p: Vec3; x: number; y: number; clr: number }[] = [];
+  for (let x = F.min[0] + step / 2; x < F.max[0]; x += step) {
+    for (let y = F.min[1] + step / 2; y < F.max[1]; y += step) {
+      const p = F.lift(x, y);
+      if (!p) continue;
+      let clr = F.boundaryDistance(x, y);
+      if (G) {
+        if (!G.lift(x, y)) continue;
+        clr = Math.min(clr, G.boundaryDistance(x, y));
+      }
+      if (clr >= o.minClearance) cand.push({ p, x, y, clr });
+    }
+  }
+  const fallbackDir: Vec3 = f.e1;
+  if (!cand.length) {
+    warnings.push(`Nessuna posizione sulla faccia di taglio rispetta la distanza dal bordo richiesta (${o.minClearance.toFixed(2)} mm dal centro): ridurre il diametro o la distanza dai bordi.`);
+    return { points: [], clearance: [], warnings, count: 0, direction: fallbackDir, usableLength: 0 };
+  }
+  // direzione 2D: richiesta (proiettata sul piano della faccia) o principale dei punti utili
+  let dx = 0, dy = 0;
+  if (o.direction) {
+    const d = o.direction;
+    dx = d[0] * f.e1[0] + d[1] * f.e1[1] + d[2] * f.e1[2];
+    dy = d[0] * f.e2[0] + d[1] * f.e2[1] + d[2] * f.e2[2];
+  }
+  if (Math.hypot(dx, dy) < 1e-6) {
+    let mx = 0, my = 0;
+    for (const c of cand) {
+      mx += c.x / cand.length;
+      my += c.y / cand.length;
+    }
+    let sxx = 0, sxy = 0, syy = 0;
+    for (const c of cand) {
+      sxx += (c.x - mx) ** 2;
+      sxy += (c.x - mx) * (c.y - my);
+      syy += (c.y - my) ** 2;
+    }
+    const ang = 0.5 * Math.atan2(2 * sxy, sxx - syy); // autovettore principale
+    dx = Math.cos(ang);
+    dy = Math.sin(ang);
+  }
+  const l = Math.hypot(dx, dy);
+  dx /= l;
+  dy /= l;
+  const dir3: Vec3 = [dx * f.e1[0] + dy * f.e2[0], dx * f.e1[1] + dy * f.e2[1], dx * f.e1[2] + dy * f.e2[2]];
+  // linea passante per il punto più lontano dal bordo
+  const center = cand.reduce((a, b) => (b.clr > a.clr ? b : a));
+  const along = (c: { x: number; y: number }) => (c.x - center.x) * dx + (c.y - center.y) * dy;
+  const across = (c: { x: number; y: number }) => Math.abs(-(c.x - center.x) * dy + (c.y - center.y) * dx);
+  let band = cand.filter((c) => across(c) <= step * 1.5);
+  if (band.length < 2) band = cand;
+  let tmin = Infinity, tmax = -Infinity;
+  for (const c of band) {
+    const t = along(c);
+    if (t < tmin) tmin = t;
+    if (t > tmax) tmax = t;
+  }
+  const L = tmax - tmin;
+  const gap = Math.max(2.5 * o.minSpacing, 12);
+  let n = o.count === 'auto' ? Math.min(3, 1 + Math.floor(L / gap)) : Math.max(1, Math.round(o.count));
+  if (L < o.minSpacing && n > 1) {
+    warnings.push(`Spazio sufficiente solo per 1 incastro su ${n} lungo la faccia.`);
+    n = 1;
+  }
+  const chosen: typeof cand = [];
+  if (n === 1) chosen.push(center);
+  else {
+    for (let k = 0; k < n; k++) {
+      const target = tmin + (L * (k + 0.5)) / n;
+      let best: (typeof cand)[number] | null = null, bd = Infinity;
+      for (const c of band) {
+        if (chosen.some((q) => Math.hypot(c.x - q.x, c.y - q.y) < o.minSpacing)) continue;
+        const d = Math.abs(along(c) - target) + across(c);
+        if (d < bd) [best, bd] = [c, d];
+      }
+      if (best) chosen.push(best);
+    }
+    if (chosen.length < n) warnings.push(`Spazio sufficiente solo per ${chosen.length} incastri su ${n} con le distanze richieste.`);
+  }
+  return { points: chosen.map((c) => c.p), clearance: chosen.map((c) => c.clr), warnings, count: chosen.length, direction: dir3, usableLength: L };
+}

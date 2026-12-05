@@ -43,8 +43,19 @@ export interface ComponentDoc {
   groupId: string | null;
   source: { fileName: string; format: ModelFormat | 'derived' };
   material?: { name?: string; color?: string };
+  /**
+   * filamento base per lo slicer (1 = primo, dalla 1.2.0): con un filamento assegnato,
+   * `color` è il colore del filamento; i triangoli dipinti hanno i propri colori (geometria)
+   */
+  filament?: number;
   /** dati specifici delle fasi successive (es. incastri, percorsi) */
   meta?: Record<string, unknown>;
+}
+
+/** Filamento del progetto (posizione nell'elenco = numero dell'estrusore/AMS). */
+export interface Filament {
+  color: string;
+  name?: string;
 }
 
 export interface GroupDoc {
@@ -56,6 +67,8 @@ export interface GroupDoc {
 export interface SceneDoc {
   components: ComponentDoc[];
   groups: GroupDoc[];
+  /** filamenti per la stampa multicolore (1.2.0) */
+  filaments?: Filament[];
   /** dati di progetto delle fasi successive (percorsi di taglio, incastri, ...) */
   extras: Record<string, unknown>;
 }
@@ -69,6 +82,8 @@ export interface HistoryEntry {
 export interface GeometryInfo {
   label: string;
   stats: GeometryStats;
+  /** triangoli dipinti per filamento (assente = nessuna pittura) */
+  paint?: Record<number, number>;
   analysis?: MeshAnalysis | 'pending' | { error: string };
 }
 

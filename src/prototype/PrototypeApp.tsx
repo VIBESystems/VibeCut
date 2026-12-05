@@ -74,7 +74,8 @@ export function PrototypeApp() {
       try {
         const worker = workerRef.current!;
         const imp = await worker.import(buffer, name, 1, (s) => setBusy(s));
-        const res = imp.objects[0].geometry;
+        const res0 = imp.objects[0].geometry;
+        const res = { geometryId: res0.geometryId, ...res0.mesh! }; // importazione: la mesh è sempre presente
         modelIdRef.current = res.geometryId;
         await worker.retain([res.geometryId]); // un solo modello alla volta nel prototipo
         const an = await worker.analyze(res.geometryId, false, (s) => setBusy(s));

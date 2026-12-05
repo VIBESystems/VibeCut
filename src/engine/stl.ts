@@ -53,8 +53,9 @@ export interface WeldStats {
  * Lo STL non ha topologia: senza saldatura ogni triangolo sarebbe isolato.
  * Rimuove i triangoli con vertici ripetuti (degeneri topologici).
  */
-export function weldSoup(soup: Float32Array): { mesh: IndexedMesh; stats: WeldStats } {
+export function weldSoup(soup: Float32Array, faceAttr?: Uint8Array | null): { mesh: IndexedMesh; stats: WeldStats; faceAttr?: Uint8Array } {
   const nT = soup.length / 9;
+  const attrOut = faceAttr ? new Uint8Array(nT) : null;
   const map = new Map<string, number>();
   const pos: number[] = [];
   const idx = new Uint32Array(nT * 3);
@@ -82,6 +83,7 @@ export function weldSoup(soup: Float32Array): { mesh: IndexedMesh; stats: WeldSt
       removed++;
       continue;
     }
+    if (attrOut) attrOut[w / 3] = faceAttr![t];
     idx[w++] = tri[0];
     idx[w++] = tri[1];
     idx[w++] = tri[2];
@@ -89,6 +91,7 @@ export function weldSoup(soup: Float32Array): { mesh: IndexedMesh; stats: WeldSt
   return {
     mesh: { positions: new Float32Array(pos), indices: idx.slice(0, w) },
     stats: { inputTriangles: nT, weldedVertices: pos.length / 3, removedDegenerate: removed },
+    ...(attrOut ? { faceAttr: attrOut.slice(0, w / 3) } : {}),
   };
 }
 

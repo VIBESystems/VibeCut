@@ -15,6 +15,17 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+### Aggiunto
+- **Colori per lo slicer (stampa multicolore)**: nuovo strumento **Colora** con filamenti numerati come nello slicer (1 = primo estrusore/slot AMS), modalità **Riempimento** (colora la zona collegata e si ferma agli spigoli più acuti dell'angolo scelto o dove inizia un altro colore; *Intero guscio*; *Solo facce simili*), **Pennello** (raggio in mm, solo le facce rivolte verso di te), **Triangolo**, **Gomma**, *Cancella colori*, *Colora il resto*, filamento base per componente.
+- Importazione 3MF dei colori degli slicer: pittura multicolore di **Bambu Studio / OrcaSlicer** (`paint_color`) e **PrusaSlicer** (`mmu_segmentation`), anche dei triangoli dipinti solo in parte (suddivisi in triangoli veri, mesh sempre chiusa); estrusore per oggetto e per parte; colori dei filamenti dalla configurazione del progetto; colori per triangolo della specifica 3MF. I filamenti del file si uniscono a quelli del progetto (stesso colore = stesso filamento).
+- Esportazione dei colori: **3MF** con la pittura nei formati di Bambu Studio/OrcaSlicer e PrusaSlicer (più i colori per triangolo della specifica 3MF), **OBJ** con un materiale per filamento. Verificato con Bambu Studio: il 3MF esportato viene suddiviso nei filamenti giusti (cambi di filamento nel G-code).
+- I colori seguono le operazioni: tagli, scala, riparazioni e incastri conservano i colori delle superfici esistenti; le facce nuove (taglio, sedi) prendono il filamento base. Annulla/ripeti e progetti salvati includono i colori.
+- **Incastri automatici**: selezionando una sola parte tagliata la parte compagna viene trovata da sola; dopo un taglio il pulsante **Crea incastri →** apre lo strumento con i perni già proposti. Numero automatico (1–3) in base alla lunghezza utile della faccia e **Allineamento**: lungo il lato più lungo della faccia, orizzontale (affiancati) o verticale (uno sopra l'altro). Il pannello indica l'orientamento dei perni (es. "asse orizzontale, X").
+
+### Modificato
+- Le versioni dipinte di una geometria condividono la mesh (in memoria, nel viewer e nei progetti salvati): solo i colori occupano spazio in più.
+- Formato dell'archivio dei progetti: la mesh è salvata a parte; i progetti delle versioni precedenti restano apribili.
+
 ## [1.1.0] – 2026-12-05
 
 ### Aggiunto

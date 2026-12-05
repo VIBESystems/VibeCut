@@ -57,7 +57,15 @@ export function ComponentsPanel() {
             }}
           />
         ) : (
-          <span className="comp-name">{c.name}</span>
+          <span className="comp-name">
+            {c.name}
+            {(c.filament || geometryInfo[c.geometryId]?.paint) && (
+              <span className="fil-badge" title={`${c.filament ? `Filamento base ${c.filament}` : 'Nessun filamento base'}${geometryInfo[c.geometryId]?.paint ? ' · triangoli colorati' : ''}`}>
+                {c.filament ?? '–'}
+                {geometryInfo[c.geometryId]?.paint ? '◆' : ''}
+              </span>
+            )}
+          </span>
         )}
         <span className="comp-tris">{tri !== undefined ? `${int(tri)} △` : '…'}</span>
         <button
@@ -250,6 +258,12 @@ function Properties({ c, info }: { c: ComponentDoc; info?: GeometryInfo }) {
             )}
           </span>
         </Row>
+        {(c.filament || info.paint) && (
+          <Row k="Filamenti">
+            {c.filament ? `base ${c.filament}` : 'nessun filamento base'}
+            {info.paint ? ` · dipinti: ${Object.entries(info.paint).map(([k, n]) => `${k} (${int(n)})`).join(', ')}` : ''}
+          </Row>
+        )}
         <Row k="Origine">
           {c.source.fileName} <span className="tag">{c.source.format.toUpperCase()}</span>
         </Row>

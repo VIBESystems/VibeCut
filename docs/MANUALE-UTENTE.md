@@ -44,7 +44,7 @@ Il nome del progetto compare accanto al logo; il pallino **•** indica modifich
 ## 2. Importare un modello
 
 - Pulsante **Importa**, **Ctrl/⌘ + O** oppure **trascina i file** sulla vista 3D. Si possono importare più file insieme.
-- Formati: **STL** (binario e ASCII), **OBJ** (anche con più oggetti), **3MF** (più oggetti, trasformazioni, unità, colori e materiali; anche i progetti di Bambu Studio con i colori dei filamenti).
+- Formati: **STL** (binario e ASCII), **OBJ** (anche con più oggetti), **3MF** (più oggetti, trasformazioni, unità, colori e materiali; anche i progetti di Bambu Studio, OrcaSlicer e PrusaSlicer con i colori dei filamenti e la **pittura multicolore**, vedi capitolo 9).
 - **Unità**: 3MF dichiara la propria unità ed è convertito in millimetri. STL e OBJ non hanno unità: scegli
   prima nel pannello Strumenti → *Importazione* l'unità dei file (millimetri, centimetri, metri, pollici).
   Se ti accorgi dopo che le dimensioni sono sbagliate, usa *Trasforma* → **Converti unità della geometria in mm**.
@@ -162,7 +162,10 @@ frastagliati vengono rifiutati: usa *Leviga*. Il messaggio d'errore indica sempr
 
 Aggiunge perni e sedi sulle facce di taglio per riassemblare le parti stampate.
 
-1. Seleziona **le due parti** ottenute dallo stesso taglio (Shift/⌘ + clic) e scegli **Incastri**.
+1. Il modo più rapido: subito dopo un taglio premi **Crea incastri →** nel rapporto del taglio. In alternativa
+   seleziona **una parte tagliata** (la parte compagna viene trovata da sola) oppure le due parti con
+   Shift/⌘ + clic, e scegli **Incastri**. I perni sono già proposti: **perpendicolari alla faccia di taglio**
+   (il pannello indica l'orientamento, es. *asse orizzontale, X* per un taglio verticale).
    **Inverti A / B** scambia le parti (A riceve il perno, B la sede).
 2. *Tipo*:
    - **Forma**: perno cilindrico, perno conico, perno rettangolare, personalizzato (poligono a N lati);
@@ -172,9 +175,13 @@ Aggiunge perni e sedi sulle facce di taglio per riassemblare le parti stampate.
    *Profondità in A*, *Smusso*.
 4. *Tolleranze (mm)*: **Gioco radiale** e **Gioco in profondità**. *Suggerimento resina* (0,10 / 0,20) e
    *Suggerimento FDM* (0,20 / 0,40) sono **valori iniziali indicativi**: verificali con una stampa di prova del tuo materiale.
-5. *Posizione e orientamento*: **Posiziona automaticamente** (*Numero* incastri, *Distanza dai bordi*) oppure
-   **Aggiungi con clic** (B viene nascosta: clicca sulla faccia tagliata di A). Asse: normale della faccia di
-   taglio o personalizzato. Ogni posizione si può rimuovere; **Svuota** le toglie tutte.
+5. *Posizione e orientamento*:
+   - **Numero**: *auto* (1–3 in base alla lunghezza della faccia) oppure un numero a scelta;
+   - **Allineamento**: *lungo il lato più lungo della faccia* (predefinito), *orizzontale (affiancati)* o
+     *verticale (uno sopra l'altro)*, riferiti alla scena (Z in alto);
+   - *Distanza dai bordi*; **Posiziona automaticamente** ricalcola la proposta;
+   - **Aggiungi con clic** (B viene nascosta: clicca sulla faccia tagliata di A);
+   - Asse: normale della faccia di taglio o personalizzato. Ogni posizione si può rimuovere; **Svuota** le toglie tutte.
 6. *Anteprima* e **Vista esplosa** per controllare; poi **Crea incastri**.
 
 Gli incastri non validi non vengono creati: sede che sfonda la parete, perno troppo vicino al bordo,
@@ -182,11 +189,52 @@ interferenza fra incastri. Selezionando di nuovo le parti puoi modificarli (**Ag
 
 ---
 
-## 9. Colori, materiali e gruppi
+## 9. Colori, materiali e stampa multicolore
 
-- Colore: quadratino nell'elenco o campo *Colore* nelle Proprietà.
-- I colori e i materiali dei file 3MF (e dei progetti Bambu Studio) vengono letti all'importazione.
+- Colore del componente: quadratino nell'elenco o campo *Colore* nelle Proprietà.
 - All'esportazione 3MF ogni componente porta nome e colore come materiale; i gruppi diventano oggetti con più parti.
+
+### Filamenti
+I colori per lo slicer sono **filamenti numerati**: il numero è quello dell'estrusore o dello slot AMS
+(1 = primo). L'elenco si vede nello strumento **Colora**: clic su un filamento per sceglierlo, clic sul
+quadratino per cambiarne il colore, nome modificabile; **+ Filamento** / **− Ultimo** (solo se non è usato).
+Ogni componente può avere un **filamento base** (*Filamento base* nello strumento Colora): i triangoli non
+dipinti usano quello. Cambiando il colore di un filamento cambiano tutti i componenti e le zone che lo usano.
+Nell'elenco dei componenti il numero accanto al nome è il filamento base; ◆ indica triangoli colorati.
+
+### Strumento Colora
+Tasto sinistro = colora, destro = ruota la vista, Shift + destro = sposta.
+
+| Modalità | Cosa fa |
+|---|---|
+| **Riempimento** | colora la zona collegata al punto cliccato e si ferma agli **spigoli** più acuti dell'angolo scelto (cursore, predefinito 30°) e dove inizia **un altro colore**. *Segui la superficie* confronta ogni triangolo con il vicino (segue le curve fino a uno spigolo); *Solo facce simili* confronta con il triangolo cliccato (solo facce orientate come quella). **Intero guscio** colora tutta la parte collegata. |
+| **Pennello** | colora i triangoli entro il raggio (mm) mentre trascini; solo le facce rivolte verso di te |
+| **Triangolo** | un triangolo alla volta |
+| **Gomma** | riporta le zone al filamento base |
+
+*Cancella colori* toglie la pittura dal componente; *Colora il resto* assegna il filamento attivo ai
+triangoli non dipinti. Ogni clic o pennellata è un passo della cronologia (**Ctrl/⌘ + Z** annulla).
+
+Il riempimento riconosce le parti **separate da spigoli** (scritte in rilievo, pannelli, bordi, facce di un
+oggetto squadrato). Su superfici **lisce** senza spigoli (es. un volto o una sfera) si estende finché trova
+uno spigolo o un altro colore: delimita prima la zona con il **pennello** e poi riempi, oppure usa
+*Solo facce simili* con un angolo piccolo. I confini seguono i triangoli: su modelli con pochi triangoli
+risultano a scalini.
+
+### Colori dagli slicer
+All'importazione di un 3MF vengono letti: la **pittura multicolore** di Bambu Studio / OrcaSlicer e di
+PrusaSlicer (anche i triangoli dipinti solo in parte, che diventano triangoli più piccoli), l'**estrusore per
+oggetto e per parte**, i **colori dei filamenti** del progetto e i colori per triangolo della specifica 3MF.
+I filamenti del file si aggiungono a quelli del progetto: stesso colore = stesso filamento.
+
+### Verso lo slicer
+Esporta in **3MF** con *Colori e materiali* attivo: ogni triangolo porta il numero del filamento nei formati
+di Bambu Studio / OrcaSlicer e PrusaSlicer. Nello slicer configura **almeno tanti filamenti quanti ne usa il
+modello** e assegna i colori agli slot (il 3MF porta i colori come materiali). In **OBJ** i colori diventano
+un materiale per filamento (file MTL). L'**STL non conserva i colori**.
+
+I colori seguono le operazioni: tagli, scala, riparazioni e incastri conservano i colori delle superfici;
+le facce nuove (faccia di taglio, sedi degli incastri) usano il filamento base.
 
 ---
 
@@ -196,16 +244,16 @@ interferenza fra incastri. Selezionando di nuovo le parti puoi modificarli (**Ag
 
 | Opzione | Scelte |
 |---|---|
-| Formato | **3MF** (consigliato: nomi, colori, gruppi, unità in mm) · **STL** (solo geometria) · **OBJ** (+ file MTL con i colori, in ZIP) |
+| Formato | **3MF** (consigliato: nomi, colori, gruppi, unità in mm, colori per lo slicer) · **STL** (solo geometria) · **OBJ** (+ file MTL con i colori e un materiale per filamento, in ZIP) |
 | Contenuto | modello completo (componenti visibili) o componenti selezionati |
 | File | un unico file o un file per componente (archivio ZIP) |
 | Posizione | mantieni le posizioni della scena, oppure **appoggia sul piano** (Z = 0) con centratura sul piatto (predefinito 128 × 128 mm, piatti da 256 mm come Bambu Lab X1/P1/A1) |
 | Verifica | esporta solo geometrie chiuse e verificate (blocca), oppure esporta comunque con avviso |
 | Colori e materiali | inclusi quando il formato li supporta |
 
-Il file viene creato nel browser e scaricato. **Bambu Studio**: il 3MF si apre con nomi e parti dei gruppi;
-i colori sono scritti come materiali standard 3MF, ma Bambu Studio non li abbina automaticamente ai filamenti:
-assegna tu il filamento a ogni oggetto.
+Il file viene creato nel browser e scaricato. **Bambu Studio / OrcaSlicer / PrusaSlicer**: il 3MF si apre con
+nomi e parti dei gruppi. Se hai usato i filamenti (strumento Colora o filamento base dei componenti), ogni
+triangolo è già assegnato al suo filamento; altrimenti assegna tu il filamento a ogni oggetto nello slicer.
 
 ---
 
@@ -256,6 +304,9 @@ I progetti salvati nel browser non sono toccati dagli aggiornamenti.
 | Il taglio lungo la superficie viene rifiutato | il percorso non circonda tutta la zona, si incrocia o è troppo frastagliato: chiudilo bene, usa *Leviga* |
 | "Le due parti non condividono una faccia di taglio" | per gli incastri seleziona due parti ottenute dallo stesso taglio |
 | Incastro rifiutato | riduci diametro/altezza, aumenta la distanza dai bordi o riduci il numero |
+| I perni non sono disposti come vorrei | *Allineamento*: orizzontale (affiancati) o verticale (uno sopra l'altro); oppure *Aggiungi con clic* |
+| Il riempimento colora troppo | la superficie è liscia senza spigoli: riduci l'angolo, usa *Solo facce simili* o delimita la zona col pennello |
+| Nello slicer manca un colore | configura nello slicer almeno tanti filamenti quanti ne usa il modello |
 | L'esportazione è bloccata | un componente non è chiuso: riparalo, oppure scegli "esporta comunque, con avviso" |
 | Lo slicer dice che l'oggetto è fuori dal piatto o sotto il piano | esporta con **appoggia sul piano** e centra sul piatto della tua stampante |
 | Modelli molto grandi lenti | nascondi i componenti che non servono, usa la modalità Solido, chiudi altre schede pesanti |

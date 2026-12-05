@@ -14,6 +14,8 @@ export interface IngestedModel {
   warnings: string[];
   /** proprietà di materiale/colore lette dal file (3MF), se presenti */
   material?: ImportedObject['material'];
+  /** filamento dell'oggetto (numerazione del progetto) */
+  filament?: number;
 }
 
 export function ingestObject(obj: ImportedObject, unitScale = 1): IngestedModel {
@@ -23,10 +25,11 @@ export function ingestObject(obj: ImportedObject, unitScale = 1): IngestedModel 
     soup = new Float32Array(soup.length);
     for (let i = 0; i < soup.length; i++) soup[i] = obj.soup[i] * unitScale;
   }
-  const { mesh, stats } = weldSoup(soup);
+  const { mesh, stats, faceAttr } = weldSoup(soup, obj.faceColors);
   if (mesh.indices.length === 0) throw new Error(`"${obj.name}": nessun triangolo valido dopo la saldatura.`);
   const warnings = [...obj.warnings];
   if (stats.removedDegenerate > 0) warnings.push(`${stats.removedDegenerate} triangoli degeneri (vertici coincidenti) rimossi.`);
   if (unitScale !== 1) warnings.push(`Coordinate convertite in millimetri (×${unitScale}).`);
-  return { name: obj.name, record: prepareGeometry(mesh, `Importato: ${obj.name}`), weld: stats, warnings, material: obj.material };
+  const record = prepareGeometry(mesh, `Importato: ${obj.name}`, undefined, { faceColors: faceAttr });
+  return { name: obj.name, record, weld: stats, warnings, material: obj.material, filament: obj.filament };
 }

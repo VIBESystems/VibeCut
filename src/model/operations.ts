@@ -82,10 +82,10 @@ registerOperation('scale', (req, { store }) => {
   const src = store.get(req.geometryId);
   const f = req.factor;
   const m = [f, 0, 0, 0, 0, f, 0, 0, 0, 0, f, 0, 0, 0, 0, 1];
-  return { geometries: [store.create(transformMesh(src.mesh, m), `Scala ×${f}`)], data: {} };
+  return { geometries: [store.create(transformMesh(src.mesh, m), `Scala ×${f}`, { faceColors: src.faceColors })], data: {} };
 });
 
 registerOperation('bakeTransform', (req, { store }) => {
   const src = store.get(req.geometryId);
-  return { geometries: [store.create(transformMesh(src.mesh, req.matrix), 'Trasformazione applicata')], data: {} };
+  return { geometries: [store.create(transformMesh(src.mesh, req.matrix), 'Trasformazione applicata', { faceColors: src.faceColors })], data: {} };
 });

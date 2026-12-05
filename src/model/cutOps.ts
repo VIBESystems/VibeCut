@@ -38,7 +38,7 @@ registerOperation('planeCut', async (req, { store, manifold, progress }) => {
   const kept = res.pieces.filter((p) => req.keep === 'both' || (req.keep === 'positive' ? p.sides[0] > 0 : p.sides[0] < 0));
   if (!kept.length) throw new Error('Nessuna parte sul lato da mantenere.');
   progress('Verifica delle parti');
-  const geometries = kept.map((p, i) => store.create(p.mesh, `Taglio planare (${i + 1}/${kept.length})`));
+  const geometries = kept.map((p, i) => store.create(p.mesh, `Taglio planare (${i + 1}/${kept.length})`, { from: [src] }));
   const analyses = geometries.map((g) => diagnoseMesh(g.mesh, wasm, { selfIntersections: false }));
   const total = res.pieces.reduce((s, p) => s + p.volume, 0);
   const verdict: string[] = [];

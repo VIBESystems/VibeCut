@@ -189,9 +189,18 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
             Contorno {result.data.report.path.loopVertices} vertici, {fmt(result.data.report.path.loopLength, 1)} mm · superficie di taglio {fmt(result.data.cutFace.area, 1)} mm² ·{' '}
             {Object.values(result.data.report.timingsMs).reduce((a, b) => a + b, 0)} ms
           </p>
-          <button className="link-btn" onClick={() => setResult(null)}>
-            Chiudi rapporto
-          </button>
+          <div className="btn-row">
+            <button
+              onClick={() => {
+                ctx.models.select(result.created.slice(0, 2));
+                sceneStore.setActiveTool('connectors');
+              }}
+              title="Apre lo strumento Incastri con perni già proposti, perpendicolari alla faccia di taglio"
+            >
+              Crea incastri →
+            </button>
+            <button onClick={() => setResult(null)}>Chiudi rapporto</button>
+          </div>
         </div>
       )}
     </div>

@@ -5,17 +5,18 @@ planari e lungo la superficie, incastri, componenti e colori, esportazione per l
 **Tutta l'elaborazione avviene nel browser** (Web Worker + WebAssembly): i modelli non vengono mai
 inviati al server.
 
-**Versione 1.0.0** – Fasi 0–10 completate. Rapporti per fase in `docs/PHASE-*-REPORT.md`.
+**Versione 1.1.0** – Fasi 0–10 completate, aggiornamenti da GitHub; in preparazione la 1.2.0 (colori per lo slicer, incastri automatici). Rapporti per fase in `docs/PHASE-*-REPORT.md`.
 
 ## Funzionalità
-- **Importazione** STL, OBJ, 3MF (componenti, trasformazioni, unità, materiali e colori, colori Bambu Studio); unità a scelta per STL/OBJ.
+- **Importazione** STL, OBJ, 3MF (componenti, trasformazioni, unità, materiali e colori; pittura multicolore di Bambu Studio, OrcaSlicer e PrusaSlicer); unità a scelta per STL/OBJ.
 - **Visualizzatore**: rotazione/zoom/panoramica, viste, solido/wireframe, raggi X, assi, griglia, bounding box.
 - **Geometria**: sposta/ruota/scala (gizmo o valori), appoggia sul piano, centra, conversione unità, duplica, posizione originale.
 - **Analisi e riparazione**: fori, bordi aperti, non-manifold, normali invertite, cavità, facce degeneri, auto-intersezioni; riparazione automatica o per singolo problema, unione dei gusci, rimesh.
 - **Taglio planare** con anteprima della sezione; **taglio lungo la superficie** su un percorso disegnato (superficie di taglio non planare).
-- **Incastri**: perni e sedi (cilindro, cono, rettangolo, poligono) con giochi, smussi e verifiche.
+- **Incastri**: perni e sedi (cilindro, cono, rettangolo, poligono) con giochi, smussi e verifiche; proposti automaticamente perpendicolari alla faccia di taglio.
+- **Colora**: colori per triangolo come filamenti dello slicer (riempimento fino agli spigoli, pennello, triangolo); esportati in 3MF per Bambu Studio, OrcaSlicer e PrusaSlicer e in OBJ.
 - **Componenti**: nomi, colori, materiali, gruppi, visibilità.
-- **Esportazione** STL / OBJ+MTL / 3MF: modello completo o selezione, un file o uno per componente, appoggio sul piatto, verifica di chiusura.
+- **Esportazione** STL / OBJ+MTL / 3MF (con i colori per lo slicer): modello completo o selezione, un file o uno per componente, appoggio sul piatto, verifica di chiusura.
 - **Progetti** salvati nel browser (IndexedDB) con cronologia completa, salvataggio automatico e recupero dopo una chiusura accidentale; annulla/ripeti e pannello Cronologia.
 - **Installazione su Ubuntu** con systemd e Nginx; **aggiornamenti** versionati, sequenziali, con backup e ripristino automatico, anche dall'interfaccia.
 

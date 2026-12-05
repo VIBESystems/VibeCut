@@ -42,11 +42,12 @@ export type TransformMode = 'translate' | 'rotate' | 'scale';
 /** Buffer di una versione di geometria (calcolati nel worker). */
 export interface GeometryBuffers {
   geometryId: string;
-  positions: Float32Array;
-  indices: Uint32Array;
-  normals: Float32Array;
-  edges: Uint32Array;
-  bvhRoots: ArrayBuffer[];
+  /** versioni dipinte della stessa mesh condividono i buffer (stesso meshId) */
+  meshId: string;
+  /** null se la mesh `meshId` è già nel viewer */
+  mesh: { positions: Float32Array; indices: Uint32Array; normals: Float32Array; edges: Uint32Array; bvhRoots: ArrayBuffer[] } | null;
+  /** triangoli dipinti ordinati per colore + gruppi (colore = numero di filamento) */
+  paint: { index: Uint32Array; groups: { color: number; start: number; count: number }[] } | null;
 }
 
 export interface ComponentView {
@@ -60,11 +61,17 @@ export interface ComponentView {
   opacity?: number;
 }
 
-interface GpuGeometry {
+interface GpuMesh {
   geo: BufferGeometry;
   wgeo: BufferGeometry;
   bvh: MeshBVH;
   localBox: Box3;
+}
+
+interface GpuGeometry extends GpuMesh {
+  meshId: string;
+  /** solo i triangoli dipinti (attributi condivisi con `geo`), un gruppo per filamento */
+  paintGeo: BufferGeometry | null;
 }
 
 interface ComponentObject {
@@ -73,6 +80,10 @@ interface ComponentObject {
   group: Group;
   solid: Mesh;
   wire: LineSegments;
+  /** triangoli dipinti (sopra la mesh di base) */
+  paint: Mesh | null;
+  /** materiali per filamento (indice = numero del filamento) */
+  paintMats: MeshStandardMaterial[];
   baseColor: Color;
   worldBox: Box3 | null;
 }
@@ -104,7 +115,9 @@ export class SceneViewer {
   /** se impostato, il click sinistro viene inoltrato allo strumento attivo invece che alla selezione */
   pointerHandler: { down?(e: PointerEvent): boolean; move?(e: PointerEvent): void; up?(e: PointerEvent): void } | null = null;
 
+  private meshes = new Map<string, GpuMesh>();
   private geometries = new Map<string, GpuGeometry>();
+  private filamentColors: string[] = [];
   private components = new Map<string, ComponentObject>();
   private content = new Group();
   private gizmo = new AxesGizmo();
@@ -207,32 +220,113 @@ export class SceneViewer {
     return this.geometries.has(id);
   }
 
-  addGeometry(b: GeometryBuffers) {
-    if (this.geometries.has(b.geometryId)) return;
-    const geo = new BufferGeometry();
-    const position = new BufferAttribute(b.positions, 3);
-    geo.setAttribute('position', position);
-    geo.setAttribute('normal', new BufferAttribute(b.normals, 3));
-    geo.setIndex(new BufferAttribute(b.indices, 1));
-    const bvh = MeshBVH.deserialize({ version: 1, roots: b.bvhRoots, index: b.indices, indirectBuffer: null } as never, geo, { setIndex: false });
-    geo.computeBoundingBox();
-    geo.computeBoundingSphere();
-    const wgeo = new BufferGeometry();
-    wgeo.setAttribute('position', position);
-    wgeo.setIndex(new BufferAttribute(b.edges, 1));
-    wgeo.boundingSphere = geo.boundingSphere;
-    wgeo.boundingBox = geo.boundingBox;
-    this.geometries.set(b.geometryId, { geo, wgeo, bvh, localBox: geo.boundingBox!.clone() });
+  /** Mesh già presenti (il worker non le ritrasmette). */
+  knownMeshes(): string[] {
+    return [...this.meshes.keys()];
+  }
+
+  /**
+   * Aggiunge una versione di geometria. false se il payload non contiene la mesh e il
+   * viewer non la possiede più (va richiesta di nuovo al worker con i buffer).
+   */
+  addGeometry(b: GeometryBuffers): boolean {
+    if (this.geometries.has(b.geometryId)) return true;
+    let m = this.meshes.get(b.meshId);
+    if (!m) {
+      if (!b.mesh) return false;
+      const geo = new BufferGeometry();
+      const position = new BufferAttribute(b.mesh.positions, 3);
+      geo.setAttribute('position', position);
+      geo.setAttribute('normal', new BufferAttribute(b.mesh.normals, 3));
+      geo.setIndex(new BufferAttribute(b.mesh.indices, 1));
+      const bvh = MeshBVH.deserialize({ version: 1, roots: b.mesh.bvhRoots, index: b.mesh.indices, indirectBuffer: null } as never, geo, { setIndex: false });
+      geo.computeBoundingBox();
+      geo.computeBoundingSphere();
+      const wgeo = new BufferGeometry();
+      wgeo.setAttribute('position', position);
+      wgeo.setIndex(new BufferAttribute(b.mesh.edges, 1));
+      wgeo.boundingSphere = geo.boundingSphere;
+      wgeo.boundingBox = geo.boundingBox;
+      m = { geo, wgeo, bvh, localBox: geo.boundingBox!.clone() };
+      this.meshes.set(b.meshId, m);
+    }
+    let paintGeo: BufferGeometry | null = null;
+    if (b.paint && b.paint.index.length) {
+      paintGeo = new BufferGeometry();
+      paintGeo.setAttribute('position', m.geo.getAttribute('position'));
+      paintGeo.setAttribute('normal', m.geo.getAttribute('normal'));
+      paintGeo.setIndex(new BufferAttribute(b.paint.index, 1));
+      for (const g of b.paint.groups) paintGeo.addGroup(g.start, g.count, g.color);
+      paintGeo.boundingBox = m.geo.boundingBox;
+      paintGeo.boundingSphere = m.geo.boundingSphere;
+    }
+    this.geometries.set(b.geometryId, { ...m, meshId: b.meshId, paintGeo });
+    return true;
   }
 
   private releaseUnusedGeometries() {
     const used = new Set([...this.components.values()].map((c) => c.geometryId));
     for (const [id, g] of this.geometries) {
       if (used.has(id)) continue;
-      g.geo.dispose();
-      g.wgeo.dispose();
+      g.paintGeo?.dispose();
       this.geometries.delete(id);
     }
+    const usedMeshes = new Set([...this.geometries.values()].map((g) => g.meshId));
+    for (const [id, m] of this.meshes) {
+      if (usedMeshes.has(id)) continue;
+      m.geo.dispose();
+      m.wgeo.dispose();
+      this.meshes.delete(id);
+    }
+  }
+
+  /** Colori dei filamenti (indice 0 = filamento 1) per i triangoli dipinti. */
+  setFilamentColors(colors: string[]) {
+    this.filamentColors = colors.slice();
+    for (const c of this.components.values()) c.paintMats.forEach((m, k) => m && m.color.set(this.filamentColor(k)));
+  }
+
+  private filamentColor(k: number) {
+    return this.filamentColors[k - 1] ?? '#888888';
+  }
+
+  /** Mesh dei triangoli dipinti del componente (creata, aggiornata o rimossa). */
+  private updatePaint(c: ComponentObject, g: GpuGeometry) {
+    if (!g.paintGeo) {
+      if (c.paint) {
+        c.group.remove(c.paint);
+        c.paint = null;
+      }
+      return;
+    }
+    for (const gr of g.paintGeo.groups) {
+      const k = gr.materialIndex ?? 0;
+      if (!c.paintMats[k]) {
+        const base = c.solid.material as MeshStandardMaterial;
+        const m = new MeshStandardMaterial({ roughness: 0.72, metalness: 0.04, color: this.filamentColor(k) });
+        m.transparent = base.transparent;
+        m.opacity = base.opacity;
+        m.depthWrite = base.depthWrite;
+        m.side = base.side;
+        m.clippingPlanes = base.clippingPlanes;
+        m.emissive.copy(base.emissive);
+        c.paintMats[k] = m;
+      }
+    }
+    if (!c.paint) {
+      c.paint = new Mesh(g.paintGeo, c.paintMats);
+      c.paint.raycast = () => {}; // la selezione usa il BVH della mesh di base
+      c.group.add(c.paint);
+    } else c.paint.geometry = g.paintGeo;
+    c.paint.material = c.paintMats;
+    c.paint.visible = c.solid.visible;
+  }
+
+  /** Materiali "solidi" del componente: base + triangoli dipinti. */
+  private solidMaterials(c: ComponentObject): MeshStandardMaterial[] {
+    const out = [c.solid.material as MeshStandardMaterial];
+    for (const m of c.paintMats) if (m) out.push(m);
+    return out;
   }
 
   // ---------------------------------------------------------------- componenti
@@ -255,7 +349,7 @@ export class SceneViewer {
         group.name = v.id;
         group.add(solid, wire);
         this.content.add(group);
-        c = { id: v.id, geometryId: v.geometryId, group, solid, wire, baseColor: new Color(v.color), worldBox: null };
+        c = { id: v.id, geometryId: v.geometryId, group, solid, wire, paint: null, paintMats: [], baseColor: new Color(v.color), worldBox: null };
         this.components.set(v.id, c);
       } else if (c.geometryId !== v.geometryId) {
         c.solid.geometry = g.geo;
@@ -265,12 +359,14 @@ export class SceneViewer {
       }
       c.baseColor.set(v.color);
       c.group.visible = v.visible;
-      const mat = c.solid.material as MeshStandardMaterial;
       const opacity = v.opacity ?? 1;
-      mat.transparent = opacity < 1 || this.xray;
-      mat.opacity = this.xray ? Math.min(opacity, 0.35) : opacity;
-      mat.depthWrite = !mat.transparent;
-      mat.side = mat.transparent ? DoubleSide : FrontSide;
+      this.updatePaint(c, g);
+      for (const mat of this.solidMaterials(c)) {
+        mat.transparent = opacity < 1 || this.xray;
+        mat.opacity = this.xray ? Math.min(opacity, 0.35) : opacity;
+        mat.depthWrite = !mat.transparent;
+        mat.side = mat.clippingPlanes?.length ? DoubleSide : mat.transparent ? DoubleSide : FrontSide;
+      }
       if (this.setTransform(c, v)) c.worldBox = null;
     }
     this.releaseUnusedGeometries();
@@ -310,7 +406,7 @@ export class SceneViewer {
     if (!c) return;
     this.content.remove(c.group);
     for (const ch of [...c.group.children]) if (ch.name.startsWith('overlay:')) disposeObject(ch);
-    (c.solid.material as MeshStandardMaterial).dispose();
+    for (const m of this.solidMaterials(c)) m.dispose();
     (c.wire.material as LineBasicMaterial).dispose();
     this.components.delete(id);
     this.selection.delete(id);
@@ -342,12 +438,13 @@ export class SceneViewer {
   setComponentClipping(id: string, planes: Plane[] | null) {
     const c = this.components.get(id);
     if (!c) return;
-    const m = c.solid.material as MeshStandardMaterial;
-    m.clippingPlanes = planes && planes.length ? planes : null;
-    m.side = planes && planes.length ? DoubleSide : m.transparent ? DoubleSide : FrontSide;
-    m.needsUpdate = true;
+    for (const m of this.solidMaterials(c)) {
+      m.clippingPlanes = planes && planes.length ? planes : null;
+      m.side = planes && planes.length ? DoubleSide : m.transparent ? DoubleSide : FrontSide;
+      m.needsUpdate = true;
+    }
     const wm = c.wire.material as LineBasicMaterial;
-    wm.clippingPlanes = m.clippingPlanes;
+    wm.clippingPlanes = planes && planes.length ? planes : null;
     wm.needsUpdate = true;
   }
 
@@ -380,18 +477,20 @@ export class SceneViewer {
   setXray(on: boolean) {
     this.xray = on;
     for (const c of this.components.values()) {
-      const mat = c.solid.material as MeshStandardMaterial;
-      mat.transparent = on;
-      mat.opacity = on ? 0.35 : 1;
-      mat.depthWrite = !on;
-      mat.side = on ? DoubleSide : FrontSide;
-      mat.needsUpdate = true;
+      for (const mat of this.solidMaterials(c)) {
+        mat.transparent = on;
+        mat.opacity = on ? 0.35 : 1;
+        mat.depthWrite = !on;
+        mat.side = on ? DoubleSide : FrontSide;
+        mat.needsUpdate = true;
+      }
     }
   }
 
   private applyDisplay() {
     for (const c of this.components.values()) {
       c.solid.visible = this.display !== 'wireframe';
+      if (c.paint) c.paint.visible = c.solid.visible;
       c.wire.visible = this.display !== 'solid';
     }
     this.applySelectionLook();
@@ -421,7 +520,7 @@ export class SceneViewer {
       const m = c.solid.material as MeshStandardMaterial;
       const sel = this.selection.has(c.id);
       m.color.copy(c.baseColor);
-      m.emissive.set(sel ? 0x2b4a7a : 0x000000);
+      for (const pm of this.solidMaterials(c)) pm.emissive.set(sel ? 0x2b4a7a : 0x000000);
       const wm = c.wire.material as LineBasicMaterial;
       if (this.display === 'wireframe') {
         wm.color.copy(sel ? new Color(0x9cc4ff) : c.baseColor);

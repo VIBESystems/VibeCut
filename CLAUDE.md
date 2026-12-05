@@ -4,7 +4,8 @@
 Web app (React + TS + Three.js) per preparare modelli 3D alla stampa. Elaborazione geometrica SOLO nel
 browser (Web Worker + WASM); il server (Ubuntu, Nginx + backend Node senza dipendenze) serve i file
 statici e gestisce versione/aggiornamenti. I modelli non vanno MAI inviati al server.
-Stato: **versione 1.1.0, Fasi 0–10 completate** + aggiornamenti da GitHub (rapporti in `docs/PHASE-*-REPORT.md`). Nuove funzionalità
+Stato: **versione 1.1.0, Fasi 0–10 completate** + aggiornamenti da GitHub (rapporti in `docs/PHASE-*-REPORT.md`).
+In [Non rilasciato] (futura 1.2.0): colori per triangolo/filamenti per gli slicer (strumento Colora) e incastri automatici. Nuove funzionalità
 solo su richiesta dell'utente.
 
 ## Regole di lavoro
@@ -29,7 +30,7 @@ solo su richiesta dell'utente.
 - `src/model/ingest.ts` saldatura + BVH + buffer (worker e test usano la stessa funzione).
 - `src/engine/` motore puro TS (worker e Node); `engine/io/` importatori STL/OBJ/3MF.
 - `src/model/` (nel worker): `GeometryStore` (versioni immutabili per `geometryId`), registro operazioni
-  (`registerOperation`: repair, planeCut, surfaceCut, connectors, export, project*), `projectDb` (IndexedDB).
+  (`registerOperation`: repair, planeCut, surfaceCut, connectors, export, paint, project*), `projectDb` (IndexedDB).
 - `src/worker/` protocollo `import`/`fetch`/`analyze`/`op`/`retain`/`cut`.
 - `server/` backend (`index.mjs`) e agente di aggiornamento root (`updater.mjs`); `deploy/` install.sh, systemd, Nginx.
 - `src/prototype/` prototipo Fase 0 su `/prototype.html` (banco di prova del taglio).
@@ -46,12 +47,14 @@ solo su richiesta dell'utente.
 - La coerenza dei volumi è solo algebrica: il contenimento del cap è la verifica geometrica.
 - 3MF: trasformazioni speculari invertono l'ordine dei vertici; unità convertite in mm.
 - Selettori `useScene` senza oggetti nuovi (loop di `useSyncExternalStore`).
+- `faceColors` segue l'indice di lavoro (riordinato dal BVH): colori in ordine originale → `prepareGeometry(..., { faceColors })`;
+  geometrie derivate → `store.create(mesh, label, { from: [src] })`; la pittura usa `store.derivePaint` (stessa mesh, `meshId`).
 - Le geometrie salvate nei progetti conservano le radici BVH: non ricostruire il BVH al ripristino
   (cambierebbe l'ordine dei triangoli e invaliderebbe gli indici di faccia salvati).
 - Niente `crypto.randomUUID`/OPFS: l'app deve funzionare via HTTP nella rete locale (contesto non sicuro).
 - Il backend web non esegue comandi: scrive solo richieste JSON per l'agente (`updater.mjs`).
 
 ## Comandi
-`npm test` (typecheck + tutte le suite) · `npm run test:<model|repair|planecut|surfacecut|connectors|components|export|project|server|engine|io>` ·
+`npm test` (typecheck + tutte le suite) · `npm run test:<model|repair|planecut|surfacecut|connectors|components|export|project|paint|server|engine|io>` ·
 `npm run gen-models[:xl]` · `npm run build` · `npm run release -- [patch|minor|major|--first]` ·
 `bash scripts/test-ubuntu-docker.sh [pacchetto] [--keep]` · `bash scripts/test-github-update-docker.sh <partenza> <nuovo> [--ui]`

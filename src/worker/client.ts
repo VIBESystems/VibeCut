@@ -46,17 +46,18 @@ export class GeometryWorkerClient {
   }
 
   /** Importa un file (il buffer viene trasferito). `unitScale` vale per STL/OBJ (il 3MF dichiara la propria unità). */
-  import(buffer: ArrayBuffer, fileName: string, unitScale = 1, onProgress?: (s: string) => void) {
-    return this.call<R<'imported'>>({ type: 'import', buffer, fileName, unitScale }, [buffer], onProgress);
+  import(buffer: ArrayBuffer, fileName: string, unitScale = 1, onProgress?: (s: string) => void, filaments: string[] = []) {
+    return this.call<R<'imported'>>({ type: 'import', buffer, fileName, unitScale, filaments }, [buffer], onProgress);
   }
-  fetch(geometryId: string) {
-    return this.call<R<'fetched'>>({ type: 'fetch', geometryId });
+  /** `known`: mesh già presenti nel thread principale (non vengono ritrasmesse) */
+  fetch(geometryId: string, known?: string[]) {
+    return this.call<R<'fetched'>>({ type: 'fetch', geometryId, known });
   }
   analyze(geometryId: string, selfIntersections: boolean, onProgress?: (s: string) => void) {
     return this.call<R<'analyzed'>>({ type: 'analyze', geometryId, selfIntersections }, [], onProgress);
   }
-  op(op: OperationRequest, onProgress?: (s: string) => void) {
-    return this.call<R<'opDone'>>({ type: 'op', op }, [], onProgress);
+  op(op: OperationRequest, onProgress?: (s: string) => void, known?: string[]) {
+    return this.call<R<'opDone'>>({ type: 'op', op, known }, [], onProgress);
   }
   /** Rilascia tutte le geometrie non elencate. */
   retain(keep: string[]) {

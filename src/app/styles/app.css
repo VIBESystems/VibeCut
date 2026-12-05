@@ -263,3 +263,18 @@ pre.log { max-height: 220px; overflow: auto; font-size: 11px; background: var(--
 .remote-box h4, .modal h4 { margin: 8px 0 4px; font-size: 13px; }
 .remote-box details { margin: 4px 0; font-size: 12.5px; }
 .remote-box a { color: var(--accent); }
+
+/* strumento Colora (1.2.0) */
+.filament-list { display: flex; flex-direction: column; gap: 3px; max-height: 260px; overflow-y: auto; }
+.filament-row { display: flex; align-items: center; gap: 7px; padding: 3px 6px; border: 1px solid transparent; border-radius: 6px; cursor: pointer; font-size: 12px; }
+.filament-row:hover { background: var(--panel-2); }
+.filament-row.on { border-color: var(--accent); background: var(--panel-2); }
+.filament-row .fil-num { width: 18px; text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; }
+.filament-row .fil-name { flex: 1; min-width: 0; height: 22px; font-size: 12px; background: transparent; border: 1px solid transparent; border-radius: 4px; color: inherit; padding: 0 4px; }
+.filament-row .fil-name:focus { border-color: var(--line-2); background: var(--bg); }
+.filament-row.eraser { color: var(--muted); }
+.swatch.big { width: 18px; height: 18px; border-radius: 4px; border: 1px solid rgba(255,255,255,.25); }
+.paint-counts { list-style: none; margin: 0; padding: 0; font-size: 12px; display: flex; flex-direction: column; gap: 2px; }
+.paint-counts li { display: flex; align-items: center; gap: 6px; }
+.fil-badge { display: inline-block; min-width: 14px; padding: 0 3px; border-radius: 3px; font-size: 10px; background: var(--panel-2); color: var(--muted); text-align: center; }
+.comp-name .fil-badge { margin-left: 6px; }

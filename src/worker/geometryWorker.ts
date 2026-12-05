@@ -7,6 +7,7 @@
 import wasmUrl from 'manifold-3d/manifold.wasm?url';
 import { cutMeshAlongPath } from '../engine/cutEngine';
 import { importModelFile } from '../engine/io/importModel';
+import { buildPaintIndex, mergeFilaments } from '../engine/paint/faceColors';
 import { initManifold } from '../engine/manifoldAdapter';
 import { CutError } from '../engine/types';
 import { analyzeMesh } from '../model/analysis';
@@ -23,15 +24,24 @@ const manifold = () => initManifold(() => wasmUrl);
 const post = (msg: WorkerResponse, transfer: Transferable[] = []) => ctx.postMessage(msg, transfer);
 const memory = () => ({ geometries: store.size, bytes: store.bytes() });
 
-/** Copie trasferibili dei buffer (il worker conserva gli originali). */
-function payload(r: GeometryRecord, transfer: Transferable[]): GeometryPayload {
-  const positions = (r.mesh.positions as Float32Array).slice();
-  const indices = r.mesh.indices.slice();
-  const normals = r.normals.slice();
-  const edges = r.edges.slice();
-  const bvhRoots = r.bvhRoots.map((b) => b.slice(0));
-  transfer.push(positions.buffer, indices.buffer, normals.buffer, edges.buffer, ...bvhRoots);
-  return { geometryId: r.id, label: r.label, positions, indices, normals, edges, bvhRoots, stats: r.stats };
+/** Copie trasferibili dei buffer (il worker conserva gli originali); mesh omessa se già nota. */
+function payload(r: GeometryRecord, transfer: Transferable[], known?: Set<string>): GeometryPayload {
+  let mesh: GeometryPayload['mesh'] = null;
+  if (!known?.has(r.meshId)) {
+    const positions = (r.mesh.positions as Float32Array).slice();
+    const indices = r.mesh.indices.slice();
+    const normals = r.normals.slice();
+    const edges = r.edges.slice();
+    const bvhRoots = r.bvhRoots.map((b) => b.slice(0));
+    transfer.push(positions.buffer, indices.buffer, normals.buffer, edges.buffer, ...bvhRoots);
+    mesh = { positions, indices, normals, edges, bvhRoots };
+  }
+  let paint: GeometryPayload['paint'] = null;
+  if (r.faceColors) {
+    paint = buildPaintIndex(r.mesh.indices, r.faceColors);
+    transfer.push(paint.index.buffer);
+  }
+  return { geometryId: r.id, label: r.label, meshId: r.meshId, mesh, paint, stats: r.stats };
 }
 
 ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
@@ -42,7 +52,17 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
     switch (req.type) {
       case 'import': {
         progress(`Lettura di ${req.fileName}`);
-        const { format, objects } = importModelFile(req.buffer, req.fileName);
+        const { format, objects, filaments } = importModelFile(req.buffer, req.fileName);
+        // filamenti del file → filamenti del progetto (stesso colore = stesso filamento)
+        let docFilaments: string[] | null = null;
+        if (filaments?.length) {
+          const m = mergeFilaments(req.filaments, filaments);
+          docFilaments = m.list;
+          for (const o of objects) {
+            if (o.faceColors) o.faceColors = o.faceColors.map((k) => m.map[k] ?? 0);
+            if (o.filament) o.filament = m.map[o.filament] ?? undefined;
+          }
+        }
         const transfer: Transferable[] = [];
         const out: ImportedObjectPayload[] = [];
         objects.forEach((obj, i) => {
@@ -50,15 +70,15 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
           const scale = format === '3mf' ? 1 : req.unitScale; // il 3MF dichiara la propria unità
           const m = ingestObject(obj, scale);
           store.add(m.record);
-          out.push({ name: m.name, warnings: m.warnings, weld: m.weld, material: m.material, geometry: payload(m.record, transfer) });
+          out.push({ name: m.name, warnings: m.warnings, weld: m.weld, material: m.material, filament: m.filament, geometry: payload(m.record, transfer) });
         });
-        post({ type: 'imported', id: req.id, format, objects: out, ms: performance.now() - t0, memory: memory() }, transfer);
+        post({ type: 'imported', id: req.id, format, objects: out, filaments: docFilaments, ms: performance.now() - t0, memory: memory() }, transfer);
         manifold().catch(() => {}); // pre-carica il WASM
         return;
       }
       case 'fetch': {
         const transfer: Transferable[] = [];
-        post({ type: 'fetched', id: req.id, geometry: payload(store.get(req.geometryId), transfer) }, transfer);
+        post({ type: 'fetched', id: req.id, geometry: payload(store.get(req.geometryId), transfer, new Set(req.known ?? [])) }, transfer);
         return;
       }
       case 'analyze': {
@@ -71,7 +91,8 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
       case 'op': {
         const res = await runOperation(req.op, { store, manifold, progress });
         const transfer: Transferable[] = [];
-        const geometries = res.geometries.map((g) => payload(g, transfer));
+        const known = new Set(req.known ?? []);
+        const geometries = res.geometries.map((g) => payload(g, transfer, known));
         // file prodotti (esportazione): trasferiti, non copiati
         const f = (res.data as { file?: { data: Uint8Array } }).file;
         if (f?.data) transfer.push(f.data.buffer as ArrayBuffer);

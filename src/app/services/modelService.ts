@@ -28,11 +28,14 @@ export interface CutFaceMeta {
 }
 import { transformMatrix, worldPlaneToLocal } from '../../model/planeMath';
 import type { ExportData, ExportFormat, ExportRequestItem } from '../../model/exportOps';
+import type { PaintAction } from '../../model/paintOps';
+import { DEFAULT_FILAMENT_COLORS } from '../../engine/io/types';
+import { MAX_FILAMENTS } from '../../engine/paint/faceColors';
 import type { SurfacePoint, Vec3 } from '../../engine/types';
 import type { SceneViewer } from '../../viewer/SceneViewer';
 import { GeometryWorkerClient, WorkerFailure } from '../../worker/client';
 import type { GeometryPayload } from '../../worker/protocol';
-import { IDENTITY_TRANSFORM, newId, updateComponents, type ComponentDoc, type GroupDoc, type SceneDoc, type SceneStore, type Transform } from '../store/sceneStore';
+import { IDENTITY_TRANSFORM, newId, updateComponents, type ComponentDoc, type Filament, type GroupDoc, type SceneDoc, type SceneStore, type Transform } from '../store/sceneStore';
 
 export const SUPPORTED_EXTENSIONS = ['.stl', '.obj', '.3mf'];
 export const PALETTE = ['#b9bcc4', '#d9a05b', '#7fb0dd', '#8cc68a', '#c995d6', '#e08f8f', '#d6cf7a', '#7fd1c7', '#a3a8f0', '#f0a3c8'];
@@ -88,8 +91,9 @@ export class ModelService {
       const op = this.store.beginOperation('Caricamento geometrie');
       try {
         for (const g of missing) {
-          const r = await this.worker.fetch(g);
-          this.registerGeometry(r.geometry);
+          // le versioni dipinte condividono la mesh: se il viewer l'ha già, arrivano solo i colori
+          const r = await this.worker.fetch(g, this.viewer.knownMeshes());
+          if (!this.registerGeometry(r.geometry)) this.registerGeometry((await this.worker.fetch(g)).geometry);
         }
       } catch (e) {
         this.store.notify('error', 'Impossibile caricare una geometria: ' + errorText(e));
@@ -99,6 +103,7 @@ export class ModelService {
     }
     if (seq !== this.syncSeq) return; // nel frattempo è arrivato un documento più recente
     const cur = this.store.getState().doc;
+    this.viewer.setFilamentColors((cur.filaments ?? []).map((f) => f.color));
     const hidden = new Set(cur.groups.filter((g) => !g.visible).map((g) => g.id));
     this.viewer.syncComponents(
       cur.components
@@ -117,9 +122,14 @@ export class ModelService {
     this.store.bumpViewRev();
   }
 
-  private registerGeometry(g: GeometryPayload) {
-    this.viewer.addGeometry(g);
-    if (!this.store.getState().geometryInfo[g.geometryId]) this.store.setGeometryInfo(g.geometryId, { label: g.label, stats: g.stats });
+  /** false se il viewer non ha la mesh condivisa indicata (va richiesta con i buffer). */
+  private registerGeometry(g: GeometryPayload): boolean {
+    const ok = this.viewer.addGeometry(g);
+    if (!this.store.getState().geometryInfo[g.geometryId]) {
+      const paint = g.paint ? Object.fromEntries(g.paint.groups.map((x) => [x.color, x.count / 3])) : undefined;
+      this.store.setGeometryInfo(g.geometryId, { label: g.label, stats: g.stats, paint });
+    }
+    return ok;
   }
 
   private async collectGarbage() {
@@ -150,15 +160,20 @@ export class ModelService {
     try {
       this.store.updateOperation(op, 'Lettura del file');
       const buffer = await file.arrayBuffer();
-      const res = await this.worker.import(buffer, file.name, this.store.getState().importUnit, (s) => this.store.updateOperation(op, s));
+      const before = this.store.getState().doc.filaments ?? [];
+      const res = await this.worker.import(buffer, file.name, this.store.getState().importUnit, (s) => this.store.updateOperation(op, s), before.map((f) => f.color));
       this.store.setMemory(res.memory);
+      // filamenti del file uniti a quelli del progetto (nomi esistenti conservati)
+      const filaments: Filament[] | null = res.filaments ? res.filaments.map((color, i) => (before[i] && before[i].color === color ? before[i] : { color, name: `Filamento ${i + 1}` })) : null;
       const created: ComponentDoc[] = res.objects.map((o) => {
         this.registerGeometry(o.geometry);
         for (const w of o.warnings) this.store.notify('warning', `${o.name}: ${w}`);
+        const fil = o.filament && filaments?.[o.filament - 1] ? o.filament : undefined;
         return {
           id: newId('c'),
           name: o.name,
-          color: o.material?.color ?? PALETTE[this.colorIdx++ % PALETTE.length],
+          ...(fil ? { filament: fil } : {}),
+          color: fil ? filaments![fil - 1].color : o.material?.color ?? PALETTE[this.colorIdx++ % PALETTE.length],
           visible: true,
           geometryId: o.geometry.geometryId,
           originalGeometryId: o.geometry.geometryId,
@@ -169,7 +184,8 @@ export class ModelService {
           material: o.material,
         };
       });
-      this.store.commit(`Importa ${file.name}`, (doc) => ({ ...doc, components: [...doc.components, ...created] }));
+      this.store.commit(`Importa ${file.name}`, (doc) => ({ ...doc, ...(filaments ? { filaments } : {}), components: [...doc.components, ...created] }));
+      if (created.some((c) => this.store.getState().geometryInfo[c.geometryId]?.paint)) this.store.notify('info', `${file.name}: colori per triangolo importati (${filaments?.length ?? 0} filamenti). Strumento "Colora" per modificarli.`);
       await this.syncViewer();
       this.viewer.frameAll(wasEmpty);
       this.store.select(created.map((c) => c.id).slice(-1));
@@ -219,7 +235,7 @@ export class ModelService {
     const opId = this.store.beginOperation(label);
     this.lastError = null;
     try {
-      const res = await this.worker.op(op, (s) => this.store.updateOperation(opId, s));
+      const res = await this.worker.op(op, (s) => this.store.updateOperation(opId, s), this.viewer.knownMeshes());
       for (const g of res.geometries) this.registerGeometry(g);
       // le operazioni che verificano il proprio risultato restituiscono già l'analisi
       const analyses = res.data.analyses as unknown[] | undefined;
@@ -304,9 +320,85 @@ export class ModelService {
     this.store.commit(`Rinomina ${c.name} → ${n}`, (doc) => updateComponents(doc, [id], () => ({ name: n })));
   }
 
+  /** Colore libero del componente: toglie l'eventuale filamento assegnato. */
   setColor(ids: string[], color: string) {
     if (!ids.length) return;
-    this.store.commit('Colore', (doc) => updateComponents(doc, ids, (c) => (c.color === color ? {} : { color })));
+    this.store.commit('Colore', (doc) => updateComponents(doc, ids, (c) => (c.color === color && !c.filament ? {} : { color, filament: undefined })));
+  }
+
+  // ---------------------------------------------------------------- filamenti e pittura (1.2.0)
+
+  filaments(): Filament[] {
+    return this.store.getState().doc.filaments ?? [];
+  }
+
+  /** Crea i filamenti predefiniti se il progetto non ne ha (primo uso dello strumento Colora). */
+  ensureFilaments(n = 4) {
+    if (this.filaments().length) return;
+    this.store.commit('Filamenti predefiniti', (doc) => ({ ...doc, filaments: DEFAULT_FILAMENT_COLORS.slice(0, n).map((color, i) => ({ color, name: `Filamento ${i + 1}` })) }));
+  }
+
+  addFilament(color?: string) {
+    const list = this.filaments();
+    if (list.length >= MAX_FILAMENTS) return;
+    const c = color ?? DEFAULT_FILAMENT_COLORS[list.length % DEFAULT_FILAMENT_COLORS.length];
+    this.store.commit(`Aggiungi filamento ${list.length + 1}`, (doc) => ({ ...doc, filaments: [...(doc.filaments ?? []), { color: c, name: `Filamento ${list.length + 1}` }] }));
+  }
+
+  /** Modifica un filamento (1-based); i componenti con quel filamento base cambiano colore. */
+  updateFilament(k: number, patch: Partial<Filament>) {
+    const list = this.filaments();
+    const f = list[k - 1];
+    if (!f || (patch.color === undefined || patch.color === f.color) && (patch.name === undefined || patch.name === f.name)) return;
+    this.store.commit(patch.color !== undefined ? `Colore filamento ${k}` : `Nome filamento ${k}`, (doc) => {
+      const filaments = (doc.filaments ?? []).map((x, i) => (i === k - 1 ? { ...x, ...patch } : x));
+      const ids = doc.components.filter((c) => c.filament === k).map((c) => c.id);
+      const d = patch.color ? updateComponents(doc, ids, () => ({ color: patch.color })) : doc;
+      return { ...d, filaments };
+    });
+  }
+
+  /** Filamenti in uso (base dei componenti o triangoli dipinti) nel documento corrente. */
+  usedFilaments(): Set<number> {
+    const s = this.store.getState();
+    const used = new Set<number>();
+    for (const c of s.doc.components) {
+      if (c.filament) used.add(c.filament);
+      for (const k of Object.keys(s.geometryInfo[c.geometryId]?.paint ?? {})) used.add(Number(k));
+    }
+    return used;
+  }
+
+  /** Rimuove l'ultimo filamento, se non è usato (la numerazione degli altri non cambia). */
+  removeLastFilament(): boolean {
+    const list = this.filaments();
+    if (!list.length || this.usedFilaments().has(list.length)) return false;
+    this.store.commit(`Rimuovi filamento ${list.length}`, (doc) => ({ ...doc, filaments: (doc.filaments ?? []).slice(0, -1) }));
+    return true;
+  }
+
+  /** Filamento base dei componenti (null = nessuno: colore libero). */
+  setComponentFilament(ids: string[], k: number | null) {
+    const f = k ? this.filaments()[k - 1] : null;
+    if (!ids.length || (k && !f)) return;
+    this.store.commit(k ? `Filamento base ${k}` : 'Filamento base rimosso', (doc) => updateComponents(doc, ids, (c) => (k ? (c.filament === k && c.color === f!.color ? {} : { filament: k, color: f!.color }) : c.filament ? { filament: undefined } : {})));
+  }
+
+  /**
+   * Pittura dei triangoli di un componente (nuova versione della geometria, stessa mesh).
+   * Il primo colore assegna anche il filamento base (1) se il componente non ne ha:
+   * così ciò che si vede corrisponde a ciò che stamperà lo slicer.
+   */
+  async paint(componentId: string, action: PaintAction, label: string) {
+    const c = this.component(componentId);
+    if (!c) return null;
+    this.ensureFilaments();
+    const base = c.filament ?? 1;
+    const baseColor = this.filaments()[base - 1]?.color ?? c.color;
+    return this.runOperation(`${label}: ${c.name}`, { type: 'paint', geometryId: c.geometryId, action }, (doc, geoms) => {
+      if (!geoms.length) return doc;
+      return updateComponents(doc, [componentId], (x) => ({ geometryId: geoms[0].geometryId, ...(x.filament ? {} : { filament: base, color: baseColor }) }));
+    });
   }
 
   /**
@@ -430,7 +522,7 @@ export class ModelService {
         ...c,
         id: geoms.length === 1 && !asCopy ? c.id : newId('c'),
         name: geoms.length > 1 ? `${c.name} #${i + 1}` : asCopy ? `${c.name} (riparato)` : c.name,
-        color: geoms.length > 1 && i > 0 ? PALETTE[(this.colorIdx++) % PALETTE.length] : c.color,
+        color: geoms.length > 1 && i > 0 && !c.filament ? PALETTE[(this.colorIdx++) % PALETTE.length] : c.color,
         geometryId: g.geometryId,
         originalGeometryId: geoms.length === 1 && !asCopy ? c.originalGeometryId : g.geometryId,
         source: geoms.length === 1 && !asCopy ? c.source : { fileName: c.source.fileName, format: 'derived' },
@@ -463,7 +555,7 @@ export class ModelService {
           ...c,
           id: newId('c'),
           name: geoms.length > 1 ? `${c.name} · parte ${i + 1}` : `${c.name} · tagliato`,
-          color: i === 0 ? c.color : PALETTE[this.colorIdx++ % PALETTE.length],
+          color: i === 0 || c.filament ? c.color : PALETTE[this.colorIdx++ % PALETTE.length],
           geometryId: g.geometryId,
           originalGeometryId: g.geometryId,
           source: { fileName: c.source.fileName, format: 'derived' },
@@ -509,7 +601,7 @@ export class ModelService {
           ...c,
           id: ids[i],
           name: `${c.name} · ${labels[i] ?? 'parte ' + (i + 1)}`,
-          color: i === 1 ? c.color : PALETTE[this.colorIdx++ % PALETTE.length],
+          color: i === 1 || c.filament ? c.color : PALETTE[this.colorIdx++ % PALETTE.length],
           geometryId: g.geometryId,
           originalGeometryId: g.geometryId,
           source: { fileName: c.source.fileName, format: 'derived' },
@@ -561,6 +653,7 @@ export class ModelService {
         id: newId('c'),
         name: `Perno ${i + 1} (${A.name} ↔ ${B.name})`,
         color: '#e6c86e',
+        filament: undefined,
         geometryId: g.geometryId,
         originalGeometryId: g.geometryId,
         source: { fileName: A.source.fileName, format: 'derived' },
@@ -621,12 +714,12 @@ export class ModelService {
     }
     const items: ExportRequestItem[] = list.map((c) => {
       const g = c.groupId ? s.doc.groups.find((x) => x.id === c.groupId) : undefined;
-      return { name: c.name, geometryId: c.geometryId, matrix: transformMatrix(c.transform).elements as number[], color: c.color, materialName: c.material?.name, group: g ? { id: g.id, name: g.name } : null };
+      return { name: c.name, geometryId: c.geometryId, matrix: transformMatrix(c.transform).elements as number[], color: c.color, materialName: c.material?.name, group: g ? { id: g.id, name: g.name } : null, filament: c.filament };
     });
     const opId = this.store.beginOperation(`Esportazione ${opts.format.toUpperCase()}`);
     try {
       const res = await this.worker.op(
-        { type: 'export', format: opts.format, items, separate: opts.separate, verify: opts.verify, colors: opts.colors, baseName: opts.baseName, placement: opts.placement, bedCenter: opts.bedCenter },
+        { type: 'export', format: opts.format, items, separate: opts.separate, verify: opts.verify, colors: opts.colors, baseName: opts.baseName, placement: opts.placement, bedCenter: opts.bedCenter, filaments: this.filaments().map((f) => f.color) },
         (st) => this.store.updateOperation(opId, st),
       );
       const data = res.data as unknown as ExportData;

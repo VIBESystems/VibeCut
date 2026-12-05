@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
-import { BoxGeometry, CylinderGeometry, Group, Mesh, MeshStandardMaterial, Vector3, type BufferGeometry, type MeshBasicMaterial } from 'three';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { BoxGeometry, CylinderGeometry, Euler, Group, Mesh, MeshStandardMaterial, Quaternion, Vector3, type BufferGeometry, type MeshBasicMaterial } from 'three';
 import { connectorFrame, footprintRadius, validateParams, type ConnectorParams, type ConnectorPlacement } from '../../engine/connectors';
-import { autoPlace, clearanceAt } from '../../engine/connectorPlacement';
+import { autoLayout, clearanceAt } from '../../engine/connectorPlacement';
 import type { Vec3 } from '../../engine/types';
 import type { ConnectorData } from '../../model/connectorOps';
 import { normalFromAngles } from '../../model/planeMath';
@@ -34,6 +34,40 @@ function sharedFaces(ctx: ToolContext, a: ComponentDoc, b: ComponentDoc): CutFac
     return near >= tot * 0.8;
   };
   return fa.filter((f) => keys.has(f.key) && onSurface(oa.bvh, f) && onSurface(ob.bvh, fb.find((x) => x.key === f.key)!));
+}
+
+/**
+ * Parte compagna di un componente tagliato: un altro componente con una faccia di
+ * taglio in comune (stessa chiave) presente su entrambe le superfici.
+ */
+function findPartner(ctx: ToolContext, a: ComponentDoc, all: ComponentDoc[]): ComponentDoc | undefined {
+  const keys = new Set(((a.meta?.cutFaces as CutFaceMeta[] | undefined) ?? []).map((f) => f.key));
+  if (!keys.size) return undefined;
+  // preferisce la faccia di taglio più recente (ultima dell'elenco)
+  const order = ((a.meta?.cutFaces as CutFaceMeta[]) ?? []).map((f) => f.key).reverse();
+  for (const k of order) {
+    for (const b of all) {
+      if (b.id === a.id || !((b.meta?.cutFaces as CutFaceMeta[] | undefined) ?? []).some((f) => f.key === k)) continue;
+      if (sharedFaces(ctx, a, b).some((f) => f.key === k)) return b;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Direzione (spazio locale della parte) lungo cui allineare gli incastri:
+ * 'horizontal' / 'vertical' sono riferite al mondo (Z in alto) e proiettate sulla
+ * faccia; con una faccia orizzontale "verticale" diventa la direzione Y del mondo.
+ */
+function layoutDirection(kind: 'auto' | 'horizontal' | 'vertical', normal: Vec3, rotationDeg: Vec3): Vec3 | null {
+  if (kind === 'auto') return null;
+  const q = new Quaternion().setFromEuler(new Euler(...(rotationDeg.map((d) => (d * Math.PI) / 180) as [number, number, number]), 'XYZ')).invert();
+  const n = new Vector3(...normal).normalize();
+  let up = new Vector3(0, 0, 1).applyQuaternion(q);
+  if (Math.abs(up.dot(n)) > 0.9) up = new Vector3(0, 1, 0).applyQuaternion(q);
+  const v = up.sub(n.clone().multiplyScalar(up.dot(n))).normalize();
+  const d = kind === 'vertical' ? v : new Vector3().crossVectors(n, v).normalize();
+  return [d.x, d.y, d.z];
 }
 
 function pinPreview(p: ConnectorParams, placements: ConnectorPlacement[]): Group {
@@ -74,6 +108,9 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
   const [swap, setSwap] = useState(false);
   const [params, setParams] = useState<ConnectorParams>(DEFAULTS);
   const [count, setCount] = useState(2);
+  const [autoCount, setAutoCount] = useState(true);
+  const [layout, setLayout] = useState<'auto' | 'horizontal' | 'vertical'>('auto');
+  const skipLayout = useRef(false);
   const [edge, setEdge] = useState(1);
   const [faceIdx, setFaceIdx] = useState(0);
   const [placements, setPlacements] = useState<ConnectorPlacement[]>([]);
@@ -85,7 +122,10 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
   const [msg, setMsg] = useState<string | null>(null);
   const [result, setResult] = useState<ConnectorData | null>(null);
 
-  const pair = selection.length === 2 ? selection.map((id) => components.find((c) => c.id === id)).filter(Boolean) as ComponentDoc[] : [];
+  // due parti selezionate, oppure una sola parte tagliata: la compagna viene trovata automaticamente
+  const single = selection.length === 1 ? components.find((c) => c.id === selection[0]) : undefined;
+  const partner = useMemo(() => (single ? findPartner(ctx, single, components) : undefined), [ctx, single?.id, single?.geometryId, components, viewRev]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pair = selection.length === 2 ? (selection.map((id) => components.find((c) => c.id === id)).filter(Boolean) as ComponentDoc[]) : single && partner ? [single, partner] : [];
   const [A, B] = pair.length === 2 ? (swap ? [pair[1], pair[0]] : pair) : [undefined, undefined];
   const faces = useMemo(() => (A && B ? sharedFaces(ctx, A, B) : []), [ctx, A?.id, B?.id, A?.geometryId, B?.geometryId, viewRev]); // eslint-disable-line react-hooks/exhaustive-deps
   const face = faces[Math.min(faceIdx, faces.length - 1)];
@@ -99,8 +139,15 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
   const place = () => {
     if (!face || !axis) return;
     const fr = footprintRadius(params);
-    const r = autoPlace(face, axis, count, edge + fr, 2 * fr + 0.4, partnerFace ?? undefined);
+    const r = autoLayout(face, axis, {
+      count: autoCount ? 'auto' : count,
+      direction: layoutDirection(layout, face.normal, A!.transform.rotation),
+      minClearance: edge + fr,
+      minSpacing: 2 * fr + 0.4,
+      partnerFace: partnerFace ?? undefined,
+    });
     setPlacements(r.points.map((p) => ({ point: p, axis })));
+    if (autoCount) setCount(Math.max(1, r.count));
     setMsg(r.warnings.join(' ') || null);
   };
   useEffect(() => {
@@ -108,8 +155,18 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
       setParams(existing.params);
       setPlacements(existing.placements);
       setCount(existing.placements.length);
+      setAutoCount(false);
+      skipLayout.current = true; // i valori caricati non devono ricalcolare la disposizione salvata
     } else place();
   }, [face?.key, A?.id, B?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // nuova disposizione quando cambiano numero, allineamento o ingombro (non per incastri già creati)
+  const lastLayout = useRef('');
+  useEffect(() => {
+    const key = `${autoCount}|${autoCount ? '' : count}|${layout}|${edge}|${footprintRadius(params)}|${axisMode}|${tilt.tilt}|${tilt.az}`;
+    if (skipLayout.current) skipLayout.current = false;
+    else if (lastLayout.current && lastLayout.current !== key) place();
+    lastLayout.current = key;
+  }, [autoCount, count, layout, edge, params, axisMode, tilt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // anteprima: perni (oro) e sedi (blu) nella parte A; B trasparente; vista esplosa
   useEffect(() => {
@@ -183,7 +240,7 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
     [ctx], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
-  if (pair.length !== 2) return <p className="hint">Seleziona le due parti da collegare (Shift/⌘+click): devono provenire da un taglio.</p>;
+  if (pair.length !== 2) return <p className="hint">Seleziona una parte tagliata (la parte compagna viene trovata da sola) oppure le due parti da collegare con Shift/⌘+click.</p>;
   if (!faces.length) return <p className="hint">Le due parti selezionate non condividono una faccia di taglio. Seleziona due parti ottenute dallo stesso taglio (planare o lungo la superficie).</p>;
 
   const set = <K extends keyof ConnectorParams>(k: K, v: ConnectorParams[K]) => setParams((p) => ({ ...p, [k]: v }));
@@ -223,7 +280,11 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
           </select>
         )}
       </div>
-      <p className="hint">Faccia di taglio comune: {fmt(face!.area, 1)} mm².</p>
+      {single && partner && <p className="hint">Parte compagna trovata automaticamente dalla faccia di taglio.</p>}
+      <p className="hint">
+        Faccia di taglio comune: {fmt(face!.area, 1)} mm² · perni perpendicolari alla faccia
+        {face && axisMode === 'face' ? ` (${axisLabel(face.normal, A!.transform.rotation)})` : ''}.
+      </p>
       <h3>Tipo</h3>
       <div className="xform-grid two">
         <span>Forma</span>
@@ -273,7 +334,19 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
       <h3>Posizione e orientamento</h3>
       <div className="xform-grid two">
         <span>Numero</span>
-        <NumberField value={count} step={1} min={1} max={20} decimals={0} onCommit={setCount} />
+        <div className="inline-fields">
+          <label className="check small" title="In base alla lunghezza utile della faccia (1–3)">
+            <input type="checkbox" checked={autoCount} onChange={(e) => setAutoCount(e.target.checked)} /> auto
+          </label>
+          {!autoCount && <NumberField value={count} step={1} min={1} max={20} decimals={0} onCommit={setCount} />}
+          {autoCount && <span>{placements.length}</span>}
+        </div>
+        <span>Allineamento</span>
+        <select value={layout} onChange={(e) => setLayout(e.target.value as typeof layout)}>
+          <option value="auto">lungo il lato più lungo della faccia</option>
+          <option value="horizontal">orizzontale (affiancati)</option>
+          <option value="vertical">verticale (uno sopra l'altro)</option>
+        </select>
         <span>Distanza dai bordi</span>
         <NumberField value={edge} step={0.5} min={0} onCommit={setEdge} />
         <span>Asse</span>
@@ -353,10 +426,20 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
   );
 }
 
+/** Direzione dell'asse in parole (spazio mondo): orizzontale X/Y, verticale, inclinato. */
+function axisLabel(normal: Vec3, rotationDeg: Vec3): string {
+  const q = new Quaternion().setFromEuler(new Euler(...(rotationDeg.map((d) => (d * Math.PI) / 180) as [number, number, number]), 'XYZ'));
+  const w = new Vector3(...normal).applyQuaternion(q).normalize();
+  const ax = [Math.abs(w.x), Math.abs(w.y), Math.abs(w.z)];
+  const m = Math.max(...ax);
+  if (m < 0.95) return 'asse inclinato';
+  return ax[2] === m ? 'asse verticale, Z' : `asse orizzontale, ${ax[0] === m ? 'X' : 'Y'}`;
+}
+
 registerTool({
   id: 'connectors',
   label: 'Incastri',
-  hint: 'Seleziona due parti tagliate e crea perni e sedi per l\'assemblaggio, con tolleranze a scelta.',
+  hint: 'Seleziona una parte tagliata: la parte compagna, la faccia di taglio e una disposizione di perni vengono proposte automaticamente. Tolleranze a scelta.',
   icon: IconPin,
   Panel: ConnectorPanel,
 });

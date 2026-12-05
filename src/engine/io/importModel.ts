@@ -1,6 +1,6 @@
 import { parseSTL } from '../stl';
 import { parseOBJ } from './obj';
-import { parse3MF } from './threeMF';
+import { parse3MFWithColors } from './threeMF';
 import type { ImportedObject, ModelFormat } from './types';
 
 /** Riconosce il formato dall'estensione, con verifica del contenuto. */
@@ -23,8 +23,11 @@ export function detectFormat(buffer: ArrayBuffer, fileName: string): ModelFormat
   throw new Error(`Formato non supportato: "${fileName}". Formati ammessi: STL, OBJ, 3MF.`);
 }
 
-/** Importa un file in uno o più oggetti (triangle soup in mm). */
-export function importModelFile(buffer: ArrayBuffer, fileName: string): { format: ModelFormat; objects: ImportedObject[] } {
+/**
+ * Importa un file in uno o più oggetti (triangle soup in mm). `filaments`: colori dei
+ * filamenti a cui si riferiscono `faceColors`/`filament` degli oggetti (solo 3MF con colori).
+ */
+export function importModelFile(buffer: ArrayBuffer, fileName: string): { format: ModelFormat; objects: ImportedObject[]; filaments?: string[] | null } {
   const format = detectFormat(buffer, fileName);
   const baseName = fileName.replace(/\.[^.]+$/, '');
   switch (format) {
@@ -33,6 +36,6 @@ export function importModelFile(buffer: ArrayBuffer, fileName: string): { format
     case 'obj':
       return { format, objects: parseOBJ(buffer, fileName) };
     case '3mf':
-      return { format, objects: parse3MF(buffer, fileName) };
+      return { format, ...parse3MFWithColors(buffer, fileName) };
   }
 }

@@ -11,7 +11,7 @@
     "test:engine": "tsx scripts/run-cut-tests.ts",
     "test:io": "tsx scripts/run-io-tests.ts",
     "gen-models:xl": "tsx scripts/generate-test-models.ts --xl",
-    "test": "npm run typecheck && npm run test:model && npm run test:repair && npm run test:planecut && npm run test:surfacecut && npm run test:connectors && npm run test:components && npm run test:export && npm run test:project && npm run test:server && npm run test:engine && npm run test:io",
+    "test": "npm run typecheck && npm run test:model && npm run test:repair && npm run test:planecut && npm run test:surfacecut && npm run test:connectors && npm run test:components && npm run test:export && npm run test:project && npm run test:paint && npm run test:server && npm run test:engine && npm run test:io",
     "test:model": "tsx scripts/run-model-tests.ts",
     "test:repair": "tsx scripts/run-repair-tests.ts",
     "test:planecut": "tsx scripts/run-planecut-tests.ts",
@@ -20,6 +20,7 @@
     "test:components": "tsx scripts/run-components-tests.ts",
     "test:export": "tsx scripts/run-export-tests.ts",
     "test:project": "tsx scripts/run-project-tests.ts",
+    "test:paint": "tsx scripts/run-paint-tests.ts",
     "release": "node scripts/release.mjs",
     "test:server": "node scripts/run-server-tests.mjs"
   },

@@ -1,5 +1,7 @@
 import { unzipSync } from 'fflate';
-import type { ImportedObject } from './types';
+import { decodeTree, type PaintNode } from '../paint/paintCodec';
+import { refinePaintedMesh } from '../paint/refine';
+import { DEFAULT_FILAMENT_COLORS, type ImportedObject } from './types';
 
 /**
  * Importatore 3MF (core specification 1.x), eseguibile in un Web Worker
@@ -15,7 +17,17 @@ import type { ImportedObject } from './types';
  *    trasformazione è speculare (determinante negativo);
  *  - unità del modello (micron, millimeter, centimeter, inch, foot, meter) → mm.
  * Ogni `<item>` della build diventa un oggetto importato.
- * Ignora materiali, colori, texture, beam lattice, slice: non servono alla geometria.
+ *
+ * Colori (dalla 1.2.0) — diventano colori per triangolo (numero di filamento):
+ *  - pittura multicolore degli slicer: `paint_color` (Bambu Studio, OrcaSlicer) e
+ *    `slic3rpe:mmu_segmentation` (PrusaSlicer), anche con triangoli dipinti solo in parte
+ *    (suddivisi in triangoli veri, vedi engine/paint/refine.ts);
+ *  - estrusore per oggetto e per parte: Metadata/model_settings.config (Bambu/Orca),
+ *    Metadata/Slic3r_PE_model.config (PrusaSlicer, anche per intervalli di triangoli);
+ *  - colori dei filamenti: Metadata/project_settings.config (Bambu/Orca),
+ *    Metadata/Slic3r_PE.config (PrusaSlicer);
+ *  - colori/materiali per triangolo della specifica 3MF (basematerials/colorgroup).
+ * Ignora texture, beam lattice, slice.
  *
  * Scelta documentata in docs/PHASE-1-REPORT.md: lib3mf (BSD-2) è usato nei test
  * come scrittore di riferimento indipendente; per l'import nel worker si usa questo
@@ -39,6 +51,8 @@ interface MeshData {
   tris: number[];
   /** proprietà (materiale) per triangolo: chiave "pid:indice" o "" */
   props: string[];
+  /** pittura degli slicer per triangolo (stringa esadecimale) */
+  paint: Map<number, string>;
 }
 interface MaterialEntry {
   name?: string;
@@ -64,6 +78,11 @@ interface BuildItem {
 }
 
 export function parse3MF(buffer: ArrayBuffer, fileName = 'model.3mf'): ImportedObject[] {
+  return parse3MFWithColors(buffer, fileName).objects;
+}
+
+/** Come parse3MF, con l'elenco dei colori dei filamenti del file (null se il file non ha colori). */
+export function parse3MFWithColors(buffer: ArrayBuffer, fileName = 'model.3mf'): { objects: ImportedObject[]; filaments: string[] | null } {
   let files: Record<string, Uint8Array>;
   try {
     files = unzipSync(new Uint8Array(buffer));
@@ -155,7 +174,7 @@ export function parse3MF(buffer: ArrayBuffer, fileName = 'model.3mf'): ImportedO
           break;
         }
         case 'mesh':
-          if (cur) cur.mesh = { verts: [], tris: [], props: [] };
+          if (cur) cur.mesh = { verts: [], tris: [], props: [], paint: new Map() };
           break;
         case 'vertices':
           section = 'vertices';
@@ -183,6 +202,8 @@ export function parse3MF(buffer: ArrayBuffer, fileName = 'model.3mf'): ImportedO
             const pid = a.pid ?? cur.pid;
             const pi = a.p1 ?? (a.pid ? '0' : cur.pindex) ?? '0';
             cur.mesh.props.push(pid ? `${p}#${pid}:${pi}` : '');
+            const paint = a.paint_color || a.mmu_segmentation;
+            if (paint) cur.mesh.paint.set(cur.mesh.tris.length / 3 - 1, paint);
           }
           break;
         case 'component':
@@ -212,56 +233,151 @@ export function parse3MF(buffer: ArrayBuffer, fileName = 'model.3mf'): ImportedO
 
   const out: ImportedObject[] = [];
   const baseName = fileName.replace(/\.[^.]+$/, '');
-  // Bambu Studio: estrusore per oggetto (Metadata/model_settings.config) → colore filamento
+  // Bambu Studio / OrcaSlicer: estrusore per oggetto e per parte, colori dei filamenti
   const bambu = readBambuColors(get, norm(rootPath));
+  // PrusaSlicer: estrusore per oggetto e per volume (intervalli di triangoli), colori degli estrusori
+  const prusa = readPrusaConfig(get);
+  const filePalette = bambu.palette.length ? bambu.palette : prusa.palette;
+  // colori per triangolo della specifica 3MF → filamenti (solo se un oggetto ne usa più di uno)
+  const propFilaments: string[] = [];
+  /** colore dichiarato (proprietà 3MF) dei triangoli dipinti con ciascun filamento, se il file non ha la tavolozza dello slicer */
+  const stateColor = new Map<number, string>();
+  let maxState = 0;
+  let splitTris = 0, collapsedTris = 0;
   items.forEach((item, idx) => {
     const tris: number[] = [];
+    const states: number[] = [];
     const propCount = new Map<string, number>();
     const typesSeen = new Set<string>();
-    const collect = (key: string, tr: M43, depth: number) => {
+    const itemObjId = item.key.split('#')[1];
+    const rootPathOfItem = item.key.split('#')[0];
+    let anyState = false;
+    const meshStates: { o: ObjectDef; tr: M43; partId: string | null }[] = [];
+    const collect = (key: string, tr: M43, depth: number, partId: string | null) => {
       if (depth > 32) throw new Error('File 3MF non valido: componenti annidati ciclici o troppo profondi.');
       const o = objects.get(key);
       if (!o) throw new Error(`File 3MF non valido: oggetto "${key}" referenziato ma non definito.`);
       typesSeen.add(o.type);
       if (o.mesh) {
-        appendMesh(o.mesh, tr, tris, key);
+        meshStates.push({ o, tr, partId });
         for (const pr of o.mesh.props) if (pr) propCount.set(pr, (propCount.get(pr) ?? 0) + 1);
       }
-      if (o.components) for (const c of o.components) collect(c.key, mul(c.transform, tr), depth + 1);
+      if (o.components) for (const c of o.components) collect(c.key, mul(c.transform, tr), depth + 1, depth === 0 ? c.key.split('#')[1] : partId);
     };
-    collect(item.key, item.transform, 0);
+    collect(item.key, item.transform, 0, null);
+    const objExtruder = bambu.extruders.get(itemObjId) ?? (rootPathOfItem.toLowerCase() === norm(rootPath).toLowerCase() ? prusa.objects.get(itemObjId)?.extruder : undefined);
+    const useProps = propCount.size > 1;
+    for (const { o, tr, partId } of meshStates) {
+      const m = o.mesh!;
+      const nT = m.tris.length / 3;
+      const partEx = partId ? bambu.parts.get(itemObjId)?.get(partId) : undefined;
+      const prusaObj = o.key === item.key ? prusa.objects.get(o.id) : undefined;
+      const paint: (number | PaintNode)[] = new Array(nT);
+      let anySplit = false;
+      for (let t = 0; t < nT; t++) {
+        // estrusore della parte/volume: vale per i triangoli (o le zone) non dipinti
+        let base = 0;
+        const vol = prusaObj?.volumes.find((v) => t >= v.first && t <= v.last && v.extruder > 0);
+        if (vol && vol.extruder !== objExtruder) base = vol.extruder;
+        else if (partEx && partEx !== objExtruder) base = partEx;
+        let st: number | PaintNode = base;
+        const code = m.paint.get(t);
+        const tree = code ? decodeTree(code) : null;
+        if (tree) {
+          if ('state' in tree) st = tree.state || base;
+          else {
+            st = base ? withBase(tree, base) : tree;
+            anySplit = true;
+          }
+          if (typeof st === 'number' && st > 0 && m.props[t] && !stateColor.has(st)) {
+            const [gk, gi] = m.props[t].split(':');
+            const color = propGroups.get(gk)?.[Number(gi)]?.color;
+            if (color) stateColor.set(st, color);
+          }
+        } else if (st === 0 && useProps && m.props[t]) st = propFilament(m.props[t]);
+        paint[t] = st;
+      }
+      let V: ArrayLike<number> = m.verts, Tr: ArrayLike<number> = m.tris, St: number[];
+      if (anySplit) {
+        const r = refinePaintedMesh({ verts: m.verts, tris: m.tris, paint });
+        V = r.verts;
+        Tr = r.tris;
+        St = r.states;
+        splitTris += r.splitTriangles;
+        collapsedTris += r.collapsed;
+      } else St = paint as number[];
+      for (const x of St) if (x) {
+        anyState = true;
+        if (x > maxState) maxState = x;
+      }
+      appendMesh(V, Tr, tr, tris, o.key, St, states);
+    }
     if (tris.length === 0) return;
     const soup = new Float32Array(tris.length);
     for (let i = 0; i < tris.length; i++) soup[i] = tris[i] * unitScale;
     const def = objects.get(item.key);
     const w: string[] = [];
     if ([...typesSeen].some((t) => t !== 'model')) w.push(`Oggetto di tipo ${[...typesSeen].join('/')} (non "model").`);
-    // materiale: la proprietà prevalente sui triangoli; in mancanza, il colore Bambu dell'estrusore
+    // materiale: la proprietà prevalente sui triangoli; in mancanza, il colore dell'estrusore dell'oggetto
     let material: ImportedObject['material'];
     if (propCount.size) {
       const [best] = [...propCount].sort((a, b) => b[1] - a[1])[0];
       const [gk, gi] = best.split(':');
       const entry = propGroups.get(gk)?.[Number(gi)];
       if (entry) material = { ...entry };
-      if (propCount.size > 1) w.push(`${propCount.size} materiali diversi sui triangoli: usato il prevalente (${material?.name ?? material?.color ?? '?'}).`);
+      if (propCount.size > 1) w.push(`${propCount.size} colori/materiali diversi sui triangoli: importati come colori per triangolo (filamenti).`);
     }
-    const bid = item.key.split('#')[1];
-    if (!material && bambu.colors.has(bid)) material = { name: `Filamento ${bambu.extruders.get(bid)}`, color: bambu.colors.get(bid) };
-    const name = def?.name || bambu.names.get(bid) || (items.length > 1 ? `${baseName}_${idx + 1}` : baseName);
-    out.push({ name, soup, warnings: w, material });
+    if (!material && objExtruder && filePalette[objExtruder - 1]) material = { name: `Filamento ${objExtruder}`, color: filePalette[objExtruder - 1] };
+    if (objExtruder && objExtruder > maxState) maxState = objExtruder;
+    const name = def?.name || bambu.names.get(itemObjId) || (items.length > 1 ? `${baseName}_${idx + 1}` : baseName);
+    out.push({
+      name,
+      soup,
+      warnings: w,
+      material,
+      ...(anyState ? { faceColors: Uint8Array.from(states) } : {}),
+      ...(objExtruder ? { filament: objExtruder } : {}),
+    });
   });
   if (out.length === 0) throw new Error('Il file 3MF non contiene triangoli.');
   out[0].warnings.unshift(...warnings);
   if (unitScale !== 1) out[0].warnings.push(`Unità del file: convertite in millimetri (×${unitScale}).`);
-  return out;
+  if (splitTris) out[0].warnings.push(`${splitTris} triangoli dipinti solo in parte nello slicer: suddivisi in triangoli più piccoli per conservare i confini dei colori.`);
+  if (collapsedTris) out[0].warnings.push(`${collapsedTris} triangoli con pittura troppo fine: assegnato il colore prevalente.`);
+  // filamenti del file: tavolozza dello slicer, oppure i colori per triangolo della specifica 3MF
+  let filaments: string[] | null = null;
+  if (propFilaments.length) filaments = propFilaments;
+  else if (filePalette.length || maxState > 0) {
+    filaments = filePalette.slice();
+    for (let k = filaments.length; k < maxState; k++) filaments.push(stateColor.get(k + 1) ?? DEFAULT_FILAMENT_COLORS[k % DEFAULT_FILAMENT_COLORS.length]);
+  }
+  return { objects: out, filaments };
+
+  function propFilament(prop: string): number {
+    const [gk, gi] = prop.split(':');
+    const color = propGroups.get(gk)?.[Number(gi)]?.color ?? '#cccccc';
+    let k = propFilaments.indexOf(color);
+    if (k < 0) {
+      if (propFilaments.length >= 32) return 0;
+      propFilaments.push(color);
+      k = propFilaments.length - 1;
+    }
+    return k + 1;
+  }
 }
 
-function appendMesh(mesh: MeshData, tr: M43, out: number[], key: string) {
-  const V = mesh.verts;
+/** Le zone non dipinte (stato 0) di un triangolo diviso prendono l'estrusore della parte. */
+function withBase(n: PaintNode, base: number): PaintNode {
+  if ('state' in n) return n.state ? n : { state: base };
+  return { ...n, children: n.children.map((c) => withBase(c, base)) };
+}
+
+function appendMesh(V: ArrayLike<number>, T: ArrayLike<number>, tr: M43, out: number[], key: string, states: number[], statesOut: number[]) {
   const nv = V.length / 3;
   const flip = det3(tr) < 0;
-  for (let t = 0; t < mesh.tris.length; t += 3) {
-    const a = mesh.tris[t], b = mesh.tris[t + 1], c = mesh.tris[t + 2];
+  for (let t = 0; t < T.length; t += 3) {
+    statesOut.push(states[t / 3] ?? 0);
+    const a = T[t], b = T[t + 1], c = T[t + 2];
     if (!(a >= 0 && a < nv && b >= 0 && b < nv && c >= 0 && c < nv)) {
       throw new Error(`File 3MF non valido: indice di vertice fuori intervallo nell'oggetto ${key}.`);
     }
@@ -327,11 +443,11 @@ function readBambuColors(get: (p: string) => Uint8Array | undefined, _root: stri
   const colors = new Map<string, string>();
   const extruders = new Map<string, number>();
   const names = new Map<string, string>();
-  const ms = get('Metadata/model_settings.config');
-  if (!ms) return { colors, extruders, names };
-  const xml = new TextDecoder().decode(ms);
+  /** oggetto → (id della parte → estrusore) */
+  const parts = new Map<string, Map<string, number>>();
   let palette: string[] = [];
   const ps = get('Metadata/project_settings.config');
+  const ms = get('Metadata/model_settings.config');
   if (ps) {
     try {
       const j = JSON.parse(new TextDecoder().decode(ps));
@@ -340,10 +456,24 @@ function readBambuColors(get: (p: string) => Uint8Array | undefined, _root: stri
       /* configurazione non leggibile: si ignorano i colori */
     }
   }
+  if (!ms) return { colors, extruders, names, parts, palette };
+  const xml = new TextDecoder().decode(ms);
   const objRe = /<object\b([^>]*)>([\s\S]*?)<\/object>/g;
   let m: RegExpExecArray | null;
   while ((m = objRe.exec(xml))) {
     const id = attrs(m[1]).id;
+    // estrusore delle parti (0 o assente = quello dell'oggetto)
+    const pr = /<part\b([^>]*)>([\s\S]*?)<\/part>/g;
+    let pm: RegExpExecArray | null;
+    while ((pm = pr.exec(m[2]))) {
+      const pa = attrs(pm[1]);
+      const ex = /<metadata\b[^>]*key="extruder"[^>]*value="(\d+)"/.exec(pm[2]) ?? /<metadata\b[^>]*value="(\d+)"[^>]*key="extruder"/.exec(pm[2]);
+      if (pa.id && ex && Number(ex[1]) >= 1) {
+        let mp = parts.get(id);
+        if (!mp) parts.set(id, (mp = new Map()));
+        mp.set(pa.id, Number(ex[1]));
+      }
+    }
     // metadati dell'oggetto (non delle parti interne)
     const own = m[2].replace(/<part\b[\s\S]*?<\/part>/g, '');
     const meta = new Map<string, string>();
@@ -360,5 +490,58 @@ function readBambuColors(get: (p: string) => Uint8Array | undefined, _root: stri
       if (palette[ex - 1]) colors.set(id, palette[ex - 1]);
     }
   }
-  return { colors, extruders, names };
+  return { colors, extruders, names, parts, palette };
+}
+
+/**
+ * PrusaSlicer (best-effort): Metadata/Slic3r_PE_model.config (estrusore per oggetto e per
+ * volume = intervallo di triangoli della mesh dell'oggetto) e Metadata/Slic3r_PE.config
+ * (colori degli estrusori o dei filamenti).
+ */
+function readPrusaConfig(get: (p: string) => Uint8Array | undefined) {
+  const objects = new Map<string, { extruder?: number; volumes: { first: number; last: number; extruder: number }[] }>();
+  let palette: string[] = [];
+  const cfg = get('Metadata/Slic3r_PE.config');
+  if (cfg) {
+    const txt = new TextDecoder().decode(cfg);
+    const list = (k: string) => {
+      const m = new RegExp(`^;\\s*${k}\\s*=\\s*(.*)$`, 'm').exec(txt);
+      return m ? m[1].split(';').map((x) => normColor(x.replace(/"/g, '').trim()) ?? '') : [];
+    };
+    const ex = list('extruder_colour'), fil = list('filament_colour');
+    const n = Math.max(ex.length, fil.length);
+    for (let i = 0; i < n; i++) palette.push(ex[i] || fil[i] || DEFAULT_FILAMENT_COLORS[i % DEFAULT_FILAMENT_COLORS.length]);
+    if (!ex.some(Boolean) && !fil.some(Boolean)) palette = [];
+  }
+  const mc = get('Metadata/Slic3r_PE_model.config');
+  if (mc) {
+    const xml = new TextDecoder().decode(mc);
+    const objRe = /<object\b([^>]*)>([\s\S]*?)<\/object>/g;
+    let m: RegExpExecArray | null;
+    while ((m = objRe.exec(xml))) {
+      const id = attrs(m[1]).id;
+      const own = m[2].replace(/<volume\b[\s\S]*?<\/volume>/g, '');
+      const ex = metaValue(own, 'extruder');
+      const entry = { extruder: ex && ex >= 1 ? ex : undefined, volumes: [] as { first: number; last: number; extruder: number }[] };
+      const vr = /<volume\b([^>]*)>([\s\S]*?)<\/volume>/g;
+      let v: RegExpExecArray | null;
+      while ((v = vr.exec(m[2]))) {
+        const a = attrs(v[1]);
+        const vex = metaValue(v[2], 'extruder');
+        if (vex && vex >= 1) entry.volumes.push({ first: Number(a.firstid), last: Number(a.lastid), extruder: vex });
+      }
+      objects.set(id, entry);
+    }
+  }
+  return { objects, palette };
+}
+
+function metaValue(xml: string, key: string): number | undefined {
+  const re = /<metadata\b([^>]*)\/?>/g;
+  let q: RegExpExecArray | null;
+  while ((q = re.exec(xml))) {
+    const a = attrs(q[1]);
+    if (a.key === key) return Number(a.value);
+  }
+  return undefined;
 }

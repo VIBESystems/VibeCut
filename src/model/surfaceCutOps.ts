@@ -114,7 +114,7 @@ registerOperation('surfaceCut', async (req, { store, manifold, progress }) => {
   // ha la normale uscente verso la parte principale → si inverte per puntare verso la staccata
   const capDetached = extractCap(res.parts[0].mesh, res.parts[0].capMask);
   const cutFace: CutFace = { ...capDetached, normal: [-capDetached.normal[0], -capDetached.normal[1], -capDetached.normal[2]] };
-  const geometries = res.parts.map((p) => store.create(p.mesh, `Taglio lungo la superficie: ${p.name}`));
+  const geometries = res.parts.map((p) => store.create(p.mesh, `Taglio lungo la superficie: ${p.name}`, { from: [src] }));
   const analyses = geometries.map((g) => diagnoseMesh(g.mesh, wasm, { selfIntersections: false }));
   const data: SurfaceCutData = { report: res.report, names: res.parts.map((p) => p.name), analyses, cutFace };
   return { geometries, data };

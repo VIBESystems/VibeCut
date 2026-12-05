@@ -9,6 +9,8 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const svc = useServices();
   const selection = useScene((s) => s.selection);
   const busy = useScene((s) => s.operations.length > 0);
+  // componenti con filamento o triangoli colorati (stampa multicolore)
+  const painted = useScene((s) => s.doc.components.some((c) => c.filament || s.geometryInfo[c.geometryId]?.paint));
   const [format, setFormat] = useState<ExportFormat>('3mf');
   const [scope, setScope] = useState<'visible' | 'selection'>(selection.length ? 'selection' : 'visible');
   const [separate, setSeparate] = useState(false);
@@ -76,13 +78,23 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           <span>Colori e materiali</span>
           <label className="check small">
             <input type="checkbox" checked={colors} onChange={(e) => setColors(e.target.checked)} disabled={format === 'stl'} />
-            {format === 'stl' ? 'non supportati dal formato STL' : format === 'obj' ? 'file MTL (archivio ZIP)' : 'materiali 3MF (colore e nome per oggetto)'}
+            {format === 'stl'
+              ? 'non supportati dal formato STL'
+              : format === 'obj'
+                ? painted
+                  ? 'file MTL (archivio ZIP), un materiale per filamento'
+                  : 'file MTL (archivio ZIP)'
+                : painted
+                  ? 'materiali 3MF + colori per lo slicer (Bambu Studio, OrcaSlicer, PrusaSlicer)'
+                  : 'materiali 3MF (colore e nome per oggetto)'}
           </label>
           <span>Nome</span>
           <input className="text" value={name} onChange={(e) => setName(e.target.value)} />
         </div>
         <p className="hint">
           {format === '3mf' && 'Un oggetto per componente; i gruppi diventano oggetti multiparte (parti dello stesso oggetto in Bambu Studio). Unità: mm. '}
+          {painted && format === '3mf' && colors && 'Ogni triangolo porta il numero del filamento: nello slicer configura almeno tanti filamenti quanti ne usa il modello. '}
+          {painted && format === 'stl' && 'L\'STL non conserva i colori: per la stampa multicolore usa 3MF. '}
           {placement === 'bed' && 'Centro predefinito 128 × 128 mm: piatto da 256 mm (Bambu Lab X1/P1/A1). '}
           Il file viene creato nel browser e scaricato: il modello non viene inviato al server.
         </p>

@@ -1,4 +1,5 @@
 import { strToU8, zipSync } from 'fflate';
+import { encodeState } from '../paint/paintCodec';
 import type { IndexedMesh } from '../types';
 
 /**
@@ -15,6 +16,25 @@ export interface ExportItem {
   materialName?: string;
   /** componenti con lo stesso gruppo diventano parti di un unico oggetto 3MF */
   group?: { id: string; name: string } | null;
+  /** colori per triangolo (numero di filamento, 0 = filamento base) */
+  faceColors?: Uint8Array | null;
+  /** filamento base del componente (1 = primo) */
+  filament?: number;
+}
+
+/** Opzioni dei colori per gli slicer. */
+export interface PaintExport {
+  /** colori dei filamenti (indice 0 = filamento 1) */
+  filaments: string[];
+}
+
+/** Filamento di ogni triangolo (0 = nessuno: lo decide lo slicer). */
+export function triangleStates(it: ExportItem): Uint8Array | null {
+  const nT = it.mesh.indices.length / 3;
+  if (!it.faceColors && !it.filament) return null;
+  const out = new Uint8Array(nT);
+  for (let t = 0; t < nT; t++) out[t] = it.faceColors?.[t] || it.filament || 0;
+  return out;
 }
 
 export interface ExportFile {
@@ -90,14 +110,20 @@ const num = (v: number) => {
   return s.includes('e') ? String(v) : s.replace(/\.?0+$/, '');
 };
 
-/** OBJ (un `o` per elemento, coordinate mondo) e MTL con il colore di ciascun elemento. */
-export function writeOBJ(items: ExportItem[], mtlName: string | null): { obj: Uint8Array; mtl: Uint8Array | null } {
+/**
+ * OBJ (un `o` per elemento, coordinate mondo) e MTL con il colore di ciascun elemento.
+ * Con `paint`, i triangoli dipinti usano un materiale per filamento (`usemtl filamento_N`):
+ * Bambu Studio, OrcaSlicer e PrusaSlicer importano questi colori.
+ */
+export function writeOBJ(items: ExportItem[], mtlName: string | null, paint?: PaintExport | null): { obj: Uint8Array; mtl: Uint8Array | null } {
   const chunks: string[] = [`# VibeCut — ${items.length} oggetti, unità: mm\n`];
   if (mtlName) chunks.push(`mtllib ${mtlName}\n`);
   let base = 1;
   const mtl: string[] = ['# VibeCut\n'];
+  const usedFil = new Set<number>();
   items.forEach((it, k) => {
     const m = bake(it);
+    const states = mtlName && paint ? triangleStates(it) : null;
     const mat = `mat_${k + 1}_${safeName(it.materialName ?? it.name).replace(/\s/g, '_')}`;
     chunks.push(`o ${safeName(it.name)}\n`);
     if (mtlName) {
@@ -115,7 +141,16 @@ export function writeOBJ(items: ExportItem[], mtlName: string | null): { obj: Ui
       }
     }
     const I = m.indices;
+    let curMat = -1;
     for (let t = 0; t < I.length; t += 3) {
+      if (states) {
+        const st = states[t / 3];
+        if (st !== curMat) {
+          curMat = st;
+          if (st) usedFil.add(st);
+          s += st ? `usemtl filamento_${st}\n` : `usemtl ${mat}\n`;
+        }
+      }
       s += `f ${I[t] + base} ${I[t + 1] + base} ${I[t + 2] + base}\n`;
       if (s.length > 1 << 20) {
         chunks.push(s);
@@ -125,6 +160,10 @@ export function writeOBJ(items: ExportItem[], mtlName: string | null): { obj: Ui
     chunks.push(s);
     base += P.length / 3;
   });
+  for (const k of [...usedFil].sort((a, b) => a - b)) {
+    const [r, g, b] = hexToRgb(paint!.filaments[k - 1] ?? '#888888');
+    mtl.push(`newmtl filamento_${k}\nKd ${num(r)} ${num(g)} ${num(b)}\nKa 0 0 0\nd 1\n\n`);
+  }
   return { obj: concat(chunks.map((c) => strToU8(c))), mtl: mtlName ? strToU8(mtl.join('')) : null };
 }
 
@@ -139,15 +178,37 @@ export const to3mfTransform = (e: number[]) => [e[0], e[1], e[2], e[4], e[5], e[
  * con materiale/colore (`basematerials`), posizione nella trasformazione dell'elemento
  * della build. I componenti dello stesso gruppo diventano un oggetto composto
  * (`components`): Bambu Studio e PrusaSlicer li aprono come parti di un unico oggetto.
+ *
+ * Con `paint` (1.2.0) ogni triangolo con un filamento porta la pittura multicolore degli
+ * slicer: `paint_color` (Bambu Studio, OrcaSlicer) e `slic3rpe:mmu_segmentation`
+ * (PrusaSlicer), più il colore del filamento come proprietà del triangolo (specifica 3MF,
+ * per gli altri programmi). I triangoli senza filamento restano allo slicer.
  */
-export function write3MF(items: ExportItem[], opts: { title?: string; application?: string } = {}): Uint8Array {
+export function write3MF(items: ExportItem[], opts: { title?: string; application?: string; paint?: PaintExport | null } = {}): Uint8Array {
   const parts: Uint8Array[] = [];
   const w = (s: string) => parts.push(strToU8(s));
-  w(`<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="it-IT" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n`);
+  const states = items.map((it) => (opts.paint ? triangleStates(it) : null));
+  const painted = states.some((x) => x?.some((v) => v > 0));
+  const fil = opts.paint?.filaments ?? [];
+  let nFil = 0;
+  if (painted) {
+    nFil = fil.length;
+    for (const x of states) if (x) for (let i = 0; i < x.length; i++) if (x[i] > nFil) nFil = x[i];
+  }
+  const codes = new Map<number, string>();
+  const code = (st: number) => {
+    let c = codes.get(st);
+    if (!c) codes.set(st, (c = encodeState(st)));
+    return c;
+  };
+  w(`<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="it-IT" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"${painted ? ' xmlns:slic3rpe="http://schemas.slic3r.org/3mf/2017/06"' : ''}>\n`);
+  if (painted) w(` <metadata name="slic3rpe:MmPaintingVersion">1</metadata>\n`);
   w(` <metadata name="Application">${esc(opts.application ?? 'VibeCut')}</metadata>\n`);
   if (opts.title) w(` <metadata name="Title">${esc(opts.title)}</metadata>\n`);
   w(` <resources>\n  <basematerials id="1">\n`);
   items.forEach((it) => w(`   <base name="${esc(it.materialName ?? it.name)}" displaycolor="${it.color.toUpperCase()}FF" />\n`));
+  // filamenti (dopo i materiali dei componenti): proprietà dei triangoli dipinti
+  for (let k = 1; k <= nFil; k++) w(`   <base name="Filamento ${k}" displaycolor="${(fil[k - 1] ?? '#888888').toUpperCase()}FF" />\n`);
   w(`  </basematerials>\n`);
   let nextId = 2;
   const objId: number[] = [];
@@ -169,8 +230,11 @@ export function write3MF(items: ExportItem[], opts: { title?: string; applicatio
     const I = it.mesh.indices;
     // una matrice speculare invertirebbe le normali: nel 3MF la trasformazione resta, si invertono i triangoli
     const flip = det3(it.matrix) < 0;
+    const st = states[k];
     for (let t = 0; t < I.length; t += 3) {
-      s += flip ? `     <triangle v1="${I[t]}" v2="${I[t + 2]}" v3="${I[t + 1]}" />\n` : `     <triangle v1="${I[t]}" v2="${I[t + 1]}" v3="${I[t + 2]}" />\n`;
+      const tri = flip ? `     <triangle v1="${I[t]}" v2="${I[t + 2]}" v3="${I[t + 1]}"` : `     <triangle v1="${I[t]}" v2="${I[t + 1]}" v3="${I[t + 2]}"`;
+      const f = st ? st[t / 3] : 0;
+      s += f ? `${tri} pid="1" p1="${items.length + f - 1}" paint_color="${code(f)}" slic3rpe:mmu_segmentation="${code(f)}" />\n` : `${tri} />\n`;
       if (s.length > 1 << 20) {
         w(s);
         s = '';

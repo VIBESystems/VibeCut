@@ -8,3 +8,4 @@ import './repairTool';
 import './planeCutTool';
 import './surfaceCutTool';
 import './connectorTool';
+import './paintTool';

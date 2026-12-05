@@ -4,6 +4,7 @@
 
 | Data | Versione | Modifica |
 |---|---|---|
+| 2026-12-05 | 1.2.0 (non rilasciata) | Colori per triangolo (`engine/paint/`, `model/paintOps.ts`, `paintTransfer.ts`), mesh condivise tra versioni (`meshId`), payload del worker con `mesh`/`paint`, formato IndexedDB con voci `mesh:<id>`, strumento Colora; incastri: `autoLayout`, parte compagna automatica; manuale (cap. 8, 9, 13). |
 | 2026-12-05 | 1.1.0 | Aggiornamenti da GitHub Releases (`server/github.mjs`), endpoint `/api/updates/remote*`, `release --publish`, `test-github-update-docker.sh`; INSTALL e manuale aggiornati. |
 | 2026-12-05 | 1.0.1 | Aggiunto `docs/MANUALE-UTENTE.md` (manuale d'uso), mostrato anche nell'app dalla guida in linea (`GuideDialog`). |
 | 2026-12-05 | 1.0.0 | Fasi 2–10: architettura a versioni di geometria e operazioni, protocollo worker aggiornato, struttura del codice, progetti (IndexedDB), backend e deploy su Ubuntu, tutti i comandi di test; aggiunti `INSTALL.md`, `PHASE-2…10-REPORT.md`, `CHANGELOG.md`; `GEOMETRY-ENGINE.md` aggiornato con le modifiche della Fase 5. |
@@ -50,18 +51,21 @@ src/
     services/modelService.ts     worker ↔ viewer ↔ store: importazione, analisi, operazioni, componenti, esportazione
     services/projectService.ts   progetti locali, salvataggio automatico, recupero (Fase 9)
     tools/                       registro strumenti + Seleziona, Trasforma, Riparazione, Taglio planare,
-                                 Taglio lungo la superficie (surfacePathEditor), Incastri
+                                 Taglio lungo la superficie (surfacePathEditor), Incastri, Colora (paintTool)
     components/                  TopBar, ToolPanel (+ Cronologia), ComponentsPanel, StatusBar,
                                  ExportDialog, ProjectsDialog, AboutDialog, GuideDialog, NumberField, icons
   viewer/                        SceneViewer (cache GPU per geometria, gizmo, sezioni, overlay), AxesGizmo, sectionContour
   model/                         (eseguito nel worker)
     geometryStore.ts             versioni di geometria immutabili (id), prepareGeometry / restoreGeometry
     operations.ts                registro delle operazioni (`registerOperation`, `OperationRegistry`)
-    repairOps, cutOps, surfaceCutOps, connectorOps, exportOps, projectOps  operazioni
+    repairOps, cutOps, surfaceCutOps, connectorOps, exportOps, projectOps, paintOps  operazioni
+    paintTransfer.ts             colori per triangolo trasferiti alle geometrie derivate (punto più vicino + normale)
     projectDb.ts                 archivio IndexedDB dei progetti
     ingest.ts, analysis.ts, planeMath.ts
   engine/                        motore puro TS (worker e Node) – vedi GEOMETRY-ENGINE.md
     io/                          importatori STL/OBJ/3MF, esportatori STL/OBJ/3MF
+    paint/                       codifica della pittura degli slicer (paintCodec), suddivisione dei triangoli
+                                 dipinti in parte (refine), riempimento, vicini, unione dei filamenti (faceColors)
     repair/                      diagnosi e riparazione
   worker/                        protocol.ts, geometryWorker.ts, client.ts
   path/, prototype/, testing/    strumento percorso, prototipo Fase 0, modelli procedurali
@@ -81,6 +85,15 @@ non importa il motore per calcoli O(n): passa sempre dal worker.
 - **Geometrie** (worker): versioni immutabili identificate da `geometryId` (`g-<sessione>-<n>`, senza
   `crypto.randomUUID`, non disponibile via HTTP). Ogni operazione crea nuove versioni; le originali
   restano intatte. Indice = indice riordinato dal BVH (invariante).
+- **Colori per triangolo** (1.2.0): `GeometryRecord.faceColors` (Uint8Array, un byte per triangolo
+  nell'ordine dell'indice di lavoro; 0 = filamento base, k = filamento k). La pittura crea una versione con
+  `meshId` della sorgente e gli stessi buffer (`store.derivePaint`). Colori in ingresso nell'ordine originale
+  vengono riallineati al riordino del BVH (`matchTriangleOrder`); le operazioni geometriche li trasferiscono
+  per vicinanza (`store.create(mesh, label, { from: [src] })`, tolleranza 1e-4 × diagonale, 0,02 per il
+  rimesh), scala/trasformazioni li copiano (`{ faceColors }`). Il viewer disegna i triangoli dipinti con una
+  mesh sovrapposta (indice per colore + gruppi, materiali per filamento) sopra la mesh di base.
+- **Filamenti**: `SceneDoc.filaments[]` ({color, name}; posizione = numero dello slicer, max 32);
+  `ComponentDoc.filament` = filamento base (con un filamento, `color` = colore del filamento).
 - **Documento** (UI): `SceneDoc {components, groups, extras}`; ogni `ComponentDoc` riferisce una
   geometria per id e ha nome, colore, materiale, visibilità, trasformazione (+ originale), gruppo,
   `meta` (facce di taglio, incastri, ruolo). Stati immutabili: annulla/ripeti e cronologia spostano un
@@ -88,22 +101,34 @@ non importa il motore per calcoli O(n): passa sempre dal worker.
 - **Raccolta delle geometrie**: dopo ogni modifica il worker trattiene (`retain`) solo le geometrie
   referenziate dalla cronologia (comprese quelle di partenza degli incastri).
 - **Progetti** (IndexedDB, store `geometries` + `projects`): ogni geometria scritta una volta e
-  condivisa; radici BVH salvate (il ripristino non riordina i triangoli); cronologia completa salvata
+  condivisa; dalla 1.2.0 la mesh è una voce a parte (`mesh:<meshId>`: posizioni, indice, radici BVH) e la
+  versione contiene solo etichetta, `meshKey` e `faceColors` (le voci 1.0/1.1 con la mesh inclusa restano
+  leggibili); `ProjectRecord.geometryIds` elenca anche le chiavi `mesh:` per la pulizia; radici BVH salvate (il ripristino non riordina i triangoli); cronologia completa salvata
   come unico valore (riferimenti condivisi conservati). Salvataggio automatico `__autosave__`.
 
 ## 5. Protocollo del worker (`src/worker/protocol.ts`)
 
 | Richiesta | Risposta |
 |---|---|
-| `import {buffer, fileName, unitScale}` | `imported {format, objects[], ms, memory}` |
-| `fetch {geometryId}` | `fetched {geometry}` (buffer per il viewer) |
+| `import {buffer, fileName, unitScale, filaments}` | `imported {format, objects[], filaments, ms, memory}` (filamenti del progetto dopo l'unione) |
+| `fetch {geometryId, known?}` | `fetched {geometry}` (buffer per il viewer) |
 | `analyze {geometryId, selfIntersections}` | `analyzed {analysis}` |
-| `op {op}` | `opDone {geometries[], data, ms, memory}` |
+| `op {op, known?}` | `opDone {geometries[], data, ms, memory}` |
 | `retain {keep[]}` | `retained {released[], memory}` |
 | `cut {geometryId, path, …}` | `cutDone {parts[], loop, report, ms}` (prototipo) |
 
 Operazioni (`op.type`): `scale`, `bakeTransform`, `repair`, `planeCut`, `surfaceCut`, `connectors`,
-`export`, `projectSave`, `projectLoad`, `projectList`, `projectRename`, `projectDelete`, `projectStorage`.
+`export`, `paint` (`faces` / `fill` / `replace` / `clear`), `projectSave`, `projectLoad`, `projectList`,
+`projectRename`, `projectDelete`, `projectStorage`.
+
+`GeometryPayload {geometryId, label, meshId, mesh, paint, stats}`: `mesh` è null se il thread principale
+possiede già la mesh `meshId` (elenco `known` inviato con `fetch`/`op`); `paint` = indice dei triangoli
+dipinti ordinati per colore + gruppi.
+
+Pittura nel 3MF: stringa esadecimale per triangolo (`paint_color`, `slic3rpe:mmu_segmentation`), albero
+di suddivisione con stati = estrusore (`engine/paint/paintCodec.ts`, riferimento TriangleSelector di
+PrusaSlicer/Bambu Studio). In esportazione VibeCut scrive solo triangoli interi (`"4"` = 1, `"8"` = 2,
+`"0C"` = 3, `"1C"` = 4 …) più `pid/p1` verso un materiale per filamento.
 Ogni richiesta può emettere `progress {stage}`; gli errori arrivano come `error {code?, message, where?}`
 con testo comprensibile per l'utente.
 
@@ -141,7 +166,7 @@ perché una sequenza di aggiornamenti riavvia il servizio più volte in pochi se
 | `npm install` | dipendenze |
 | `npm run gen-models[:xl]` | modelli di test in `public/models/` |
 | `npm test` | typecheck + tutte le suite (sotto) |
-| `npm run test:model` / `test:repair` / `test:planecut` / `test:surfacecut` / `test:connectors` / `test:components` / `test:export` / `test:project` / `test:server` / `test:engine` / `test:io` | suite delle Fasi 2–10, motore Fase 0, importazione |
+| `npm run test:model` / `test:repair` / `test:planecut` / `test:surfacecut` / `test:connectors` / `test:components` / `test:export` / `test:project` / `test:paint` / `test:server` / `test:engine` / `test:io` | suite delle Fasi 2–10, colori per lo slicer (1.2.0), motore Fase 0, importazione |
 | `bash scripts/test-ubuntu-docker.sh [pacchetto] [--keep]` | installazione e aggiornamenti in Ubuntu 24.04 (Docker + systemd) |
 | `npm run release -- [patch\|minor\|major] [--first] [--publish]` | pacchetto `release/vibecut-X.Y.Z.tar.gz`; con `--publish` anche tag e Release GitHub |
 | `bash scripts/test-github-update-docker.sh <partenza> <nuovo> [--ui]` | aggiornamenti da GitHub in Ubuntu 24.04 (Docker) con Release simulate e controllo del GitHub reale |
@@ -153,6 +178,12 @@ perché una sequenza di aggiornamenti riavvia il servizio più volte in pochi se
 ---
 
 ## Changelog dell'applicazione
+
+### 1.2.0 – non rilasciata
+- Strumento Colora: filamenti, riempimento fino agli spigoli, pennello, triangolo, gomma, filamento base.
+- Importazione/esportazione dei colori per gli slicer (Bambu Studio, OrcaSlicer, PrusaSlicer; 3MF e OBJ), verificata con la CLI di Bambu Studio (slicing a 2 filamenti).
+- Colori conservati da tagli, scala, riparazioni, incastri, cronologia e progetti; mesh condivise tra versioni dipinte.
+- Incastri: parte compagna automatica, *Crea incastri →* dopo i tagli, numero automatico e allineamento (lato lungo, orizzontale, verticale).
 
 ### 1.1.0 – 2026-12-05
 - Aggiornamenti da GitHub: notifica nella barra superiore, note di rilascio, *Scarica e installa* con verifica SHA-256 e installazione in sequenza; *Controlla ora*.

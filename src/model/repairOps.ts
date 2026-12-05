@@ -174,7 +174,7 @@ registerOperation('repair', async (req, { store, manifold, progress }) => {
     }
   }
   progress('Verifica del risultato');
-  const geometries = outs.map((m, i) => store.create(m, `Riparazione: ${req.repair}${outs.length > 1 ? ` (${i + 1})` : ''}`));
+  const geometries = outs.map((m, i) => store.create(m, `Riparazione: ${req.repair}${outs.length > 1 ? ` (${i + 1})` : ''}`, { from: [src], relTol: req.repair === 'remesh' ? 0.02 : 1e-4 }));
   const after = geometries.map((g) => diagnoseMesh(g.mesh, wasm, { selfIntersections: si }));
   const data: RepairResultData = { repair: req.repair, steps, before, after, analyses: after, warnings };
   return { geometries, data };

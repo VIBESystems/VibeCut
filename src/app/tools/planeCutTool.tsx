@@ -359,6 +359,17 @@ function PlaneCutPanel({ ctx }: { ctx: ToolContext }) {
               Elimina le parti non selezionate
             </button>
             <button onClick={() => setResult(null)}>Nuovo taglio</button>
+            {result.created.length >= 2 && (
+              <button
+                onClick={() => {
+                  ctx.models.select(result.created.slice(0, 2));
+                  sceneStore.setActiveTool('connectors');
+                }}
+                title="Apre lo strumento Incastri con perni già proposti, perpendicolari alla faccia di taglio"
+              >
+                Crea incastri →
+              </button>
+            )}
           </div>
         </div>
       )}

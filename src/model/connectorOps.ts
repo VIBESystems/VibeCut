@@ -42,7 +42,7 @@ registerOperation('connectors', async (req, { store, manifold, progress }) => {
     throw new Error(`Incastri non creati: ${lines.join(' ')}`);
   }
   progress('Verifica delle parti');
-  const geoms = [store.create(res.a, 'Incastri: parte A'), store.create(res.b, 'Incastri: parte B'), ...res.dowels.map((d, i) => store.create(d, `Perno ${i + 1}`))];
+  const geoms = [store.create(res.a, 'Incastri: parte A', { from: [a] }), store.create(res.b, 'Incastri: parte B', { from: [b] }), ...res.dowels.map((d, i) => store.create(d, `Perno ${i + 1}`))];
   const analyses = geoms.map((g) => diagnoseMesh(g.mesh, wasm, { selfIntersections: false }));
   const bad = analyses.findIndex((d) => !(d.topology.closed && d.manifold.ok));
   if (bad >= 0) throw new Error(`Incastri non creati: la parte ${bad + 1} risultante non è un solido valido.`);

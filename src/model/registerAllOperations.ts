@@ -9,3 +9,4 @@ import './surfaceCutOps';
 import './connectorOps';
 import './exportOps';
 import './projectOps';
+import './paintOps';
