@@ -68,6 +68,10 @@ Con `--port 80` il sito Nginx predefinito di Ubuntu viene disattivato (resta in 
 | `VIBECUT_HOST` | 127.0.0.1 | indirizzo di ascolto del backend (lasciare locale) |
 | `VIBECUT_TRUST_PROXY` | 1 | usa `X-Forwarded-*` (dietro Nginx) |
 | `VIBECUT_MAX_UPLOAD_MB` | 300 | dimensione massima di un pacchetto caricato dall'interfaccia |
+| `VIBECUT_UPDATE_REPO` | VIBESystems/VibeCut | repository GitHub delle Release; vuoto = aggiornamenti da GitHub disattivati |
+| `VIBECUT_UPDATE_CHECK_HOURS` | 6 | intervallo dei controlli automatici (0 = solo "Controlla ora") |
+| `VIBECUT_UPDATE_PRERELEASE` | 0 | 1 = considera anche le pre-release |
+| `VIBECUT_GITHUB_TOKEN` | — | solo se il repository diventa privato (token in sola lettura) |
 
 Dopo una modifica: `sudo systemctl restart vibecut`. Per cambiare la porta web modificare
 `/etc/nginx/sites-available/vibecut` (`listen`) e `sudo systemctl reload nginx`.
@@ -91,7 +95,16 @@ I pacchetti `vibecut-X.Y.Z.tar.gz` seguono il Semantic Versioning e contengono `
 sono **sequenziali**: per passare dalla 1.0.0 alla 1.2.0 servono tutti i pacchetti intermedi
 (1.0.0→1.1.0→1.2.0), che vengono applicati in ordine automaticamente.
 
-**Dall'interfaccia** (pulsante ⓘ in alto a destra → accesso con la password amministratore):
+**Da GitHub (dalla 1.1.0, consigliato)**: il server controlla le Release del repository ogni 6 ore
+(il primo controllo 30 s dopo l'avvio). Quando c'è una versione più recente, tutti gli utenti vedono nella
+barra superiore la notifica **"Aggiornamento X.Y.Z disponibile"**. L'amministratore la apre, accede con la
+password, legge le note di rilascio e preme **Scarica e installa**: il server scarica i pacchetti di tutte
+le versioni intermedie, verifica lo **SHA-256** (file `.sha256` della Release) e il manifest, poi l'agente li
+installa in sequenza con backup e ripristino automatico. *Controlla ora* forza un controllo. Serve che il
+server raggiunga `https://api.github.com` e `https://github.com` (uscita HTTPS); nessun dato dei modelli
+viene inviato, solo richieste anonime di lettura delle Release (limite GitHub: 60 richieste/ora per IP).
+
+**Caricamento manuale dall'interfaccia** (pulsante ⓘ → accesso con la password amministratore → *Installazione manuale*):
 1. *Carica pacchetto…* (uno o più, in qualsiasi ordine);
 2. *Aggiorna alla X.Y.Z*: il backend scrive una richiesta; l'agente (root) la esegue;
 3. la finestra mostra l'avanzamento e il registro; al termine ricaricare la pagina.
@@ -121,7 +134,11 @@ predefinite sui pacchetti presenti in `incoming/`.
 # descrivere le modifiche in CHANGELOG.md sotto "## [Non rilasciato]", poi:
 npm run release -- patch        # o minor / major: test, build, release/vibecut-X.Y.Z.tar.gz (+ .sha256)
 npm run release -- --first      # pacchetto della versione attuale senza prerequisiti (prima installazione)
+npm run release -- minor --publish   # come sopra + commit, tag vX.Y.Z, push e Release su GitHub (richiede `gh`)
 ```
+Con `--publish` la nuova versione compare come aggiornamento disponibile su tutte le installazioni ≥ 1.1.0
+entro l'intervallo di controllo (o subito con *Controlla ora*). Le installazioni 1.0.x vanno portate alla
+1.1.0 una volta con il caricamento manuale o `sudo vibecut update`.
 
 ## Disinstallazione
 ```bash

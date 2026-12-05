@@ -6,7 +6,9 @@
  *   npm run release -- patch|minor|major  # incrementa la versione e chiude "## [Non rilasciato]"
  *   opzioni: --requires X.Y.Z (versione da cui aggiorna; predefinita: l'ultima rilasciata,
  *            letta da release/LATEST), --first (pacchetto senza prerequisiti),
- *            --skip-tests, --no-build
+ *            --skip-tests, --no-build,
+ *            --publish (commit di package.json/CHANGELOG, tag vX.Y.Z, push e Release su GitHub con `gh`:
+ *                       le installazioni la vedono come aggiornamento disponibile)
  *
  * Il pacchetto contiene: manifest.json, app/ (build statica), server/, deploy/, install.sh, CHANGELOG.md.
  * Ogni pacchetto è completo (serve anche per una nuova installazione) ma come aggiornamento
@@ -79,4 +81,23 @@ rmSync(stage, { recursive: true, force: true });
 const sha = createHash('sha256').update(readFileSync(out)).digest('hex');
 writeFileSync(`${out}.sha256`, `${sha}  vibecut-${version}.tar.gz\n`);
 writeFileSync(latestPath, version + '\n');
+if (flag('--publish')) {
+  const dirty = execFileSync('git', ['status', '--porcelain'], { cwd: ROOT, encoding: 'utf8' })
+    .split('\n')
+    .filter((l) => l.trim() && !/ (package\.json|CHANGELOG\.md)$/.test(l));
+  if (dirty.length) throw new Error(`modifiche non registrate oltre a package.json/CHANGELOG.md: fare prima il commit.\n${dirty.join('\n')}`);
+  const tag = `v${version}`;
+  sh('git', ['add', 'package.json', 'CHANGELOG.md']);
+  if (execFileSync('git', ['diff', '--cached', '--name-only'], { cwd: ROOT, encoding: 'utf8' }).trim()) sh('git', ['commit', '-q', '-m', `Release ${version}`]);
+  sh('git', ['tag', '-a', tag, '-m', `VibeCut ${version}`]);
+  sh('git', ['push', '-q']);
+  sh('git', ['push', '-q', 'origin', tag]);
+  const notes = join(ROOT, 'release', `.notes-${version}.md`);
+  writeFileSync(
+    notes,
+    `${manifest.changelog}\n\n## Installazione\n${requires ? `Aggiornamento sequenziale: **richiede la versione ${requires}**. Dall'applicazione: notifica di aggiornamento → finestra ⓘ → accesso amministratore → *Scarica e installa*. Da riga di comando: \`sudo vibecut update vibecut-${version}.tar.gz\`.` : 'Prima installazione: vedere INSTALL.md nel pacchetto.'}\nPrima di ogni aggiornamento viene fatto un backup; in caso di errore si torna automaticamente alla versione precedente.\n\nIntegrità: \`shasum -a 256 -c vibecut-${version}.tar.gz.sha256\`\n`,
+  );
+  sh('gh', ['release', 'create', tag, out, `${out}.sha256`, '--title', `VibeCut ${version}`, '--notes-file', notes, '--verify-tag']);
+  rmSync(notes, { force: true });
+}
 console.log(`\nPacchetto: release/vibecut-${version}.tar.gz\nrequires: ${requires ?? '(nessuno: prima versione)'}\nSHA-256:  ${sha}`);

@@ -19,6 +19,25 @@ interface UpdStatus {
   installed?: string;
 }
 
+interface RemoteRelease {
+  version: string;
+  name: string;
+  publishedAt: string;
+  notes: string;
+  url: string;
+  size: number;
+}
+interface Remote {
+  enabled: boolean;
+  repo: string | null;
+  installed: string;
+  checkedAt: string | null;
+  available: boolean;
+  latest: string | null;
+  error: string | null;
+  releases?: RemoteRelease[];
+}
+
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const r = await fetch(`api/${path}`, { credentials: 'same-origin', ...init });
   const j = await r.json().catch(() => ({}));
@@ -32,6 +51,7 @@ export function AboutDialog({ onClose }: { onClose: () => void }) {
   const [pw, setPw] = useState('');
   const [pkgs, setPkgs] = useState<Pkg[]>([]);
   const [status, setStatus] = useState<UpdStatus | null>(null);
+  const [remote, setRemote] = useState<Remote | null>(null);
   const [msg, setMsg] = useState<{ kind: 'ok' | 'bad'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -44,6 +64,8 @@ export function AboutDialog({ onClose }: { onClose: () => void }) {
       setPkgs(u.packages);
       setAdmin(u.admin);
       setStatus(await api('updates/status'));
+      setRemote(await api<Remote>('updates/remote').catch(() => null));
+      window.dispatchEvent(new Event('vibecut:updates-changed'));
     } catch {
       setServer('none');
     }
@@ -106,12 +128,20 @@ export function AboutDialog({ onClose }: { onClose: () => void }) {
           <span>solo nel browser: i modelli 3D non vengono inviati al server</span>
         </div>
         {server !== 'none' && server !== null && server.version !== __APP_VERSION__ && (
-          <div className="verdict-box warn">La pagina è di una versione diversa da quella installata: ricaricarla (Ctrl/⌘+Maiusc+R).</div>
+          <div className="verdict-box warn">
+            La pagina è di una versione diversa da quella installata: ricaricala per usare la {server.version}. Salva prima il progetto se hai modifiche in corso.{' '}
+            <button className="btn" onClick={() => window.location.reload()}>
+              Ricarica
+            </button>
+          </div>
         )}
 
         {server !== 'none' && server !== null && (
           <>
             <h3>Aggiornamenti</h3>
+            {!admin && remote?.available && (
+              <div className="verdict-box warn">È disponibile la versione {remote.latest}. Per installarla accedi con la password amministratore.</div>
+            )}
             {!admin ? (
               <form
                 className="inline-fields"
@@ -130,6 +160,52 @@ export function AboutDialog({ onClose }: { onClose: () => void }) {
               </form>
             ) : (
               <>
+                {remote?.enabled && (
+                  <div className="remote-box">
+                    <h4>Aggiornamenti da GitHub</h4>
+                    <p className="hint">
+                      Repository {remote.repo} · ultimo controllo {remote.checkedAt ? new Date(remote.checkedAt).toLocaleString('it-IT') : 'mai'}
+                      {remote.error ? ` · errore: ${remote.error}` : ''}
+                    </p>
+                    {remote.releases && remote.releases.length > 0 ? (
+                      <>
+                        {remote.releases.map((r) => (
+                          <details key={r.version} open={r.version === remote.latest}>
+                            <summary>
+                              <b>{r.name}</b> · {new Date(r.publishedAt).toLocaleDateString('it-IT')} · {(r.size / 1048576).toFixed(1)} MB ·{' '}
+                              <a href={r.url} target="_blank" rel="noreferrer">
+                                apri su GitHub
+                              </a>
+                            </summary>
+                            <pre className="log">{r.notes || '(nessuna nota)'}</pre>
+                          </details>
+                        ))}
+                        <div className="btn-row">
+                          <button
+                            className="btn primary"
+                            disabled={busy || running}
+                            onClick={() =>
+                              void act(async () => {
+                                await api('updates/remote/install', { method: 'POST', body: JSON.stringify({ version: remote.latest }) });
+                                setMsg({ kind: 'ok', text: `Download e installazione della ${remote.latest} avviati${remote.releases!.length > 1 ? ` (in sequenza: ${remote.releases!.map((r) => r.version).join(' → ')})` : ''}. Prima di ogni passo viene fatto un backup; in caso di errore si torna alla versione precedente.` });
+                                setBusy(true);
+                                follow();
+                              })
+                            }
+                          >
+                            Scarica e installa la {remote.latest}
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <p className="hint">Nessun aggiornamento disponibile: è installata l'ultima versione pubblicata.</p>
+                    )}
+                    <button className="btn" disabled={busy || running} onClick={() => void act(async () => setRemote(await api<Remote>('updates/remote/check', { method: 'POST' })))}>
+                      Controlla ora
+                    </button>
+                  </div>
+                )}
+                <h4>Installazione manuale</h4>
                 <table className="mini projects">
                   <thead>
                     <tr>

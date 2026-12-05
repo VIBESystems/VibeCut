@@ -226,12 +226,23 @@ assegna tu il filamento a ogni oggetto.
 
 ## 12. Informazioni e aggiornamenti
 
-Il pulsante **ⓘ** mostra la versione dell'applicazione e del server. Se compare l'avviso di versione
-diversa, ricarica la pagina (Ctrl/⌘ + Maiusc + R).
+Il pulsante **ⓘ** mostra la versione dell'applicazione e del server.
 
-Gli **aggiornamenti** sono riservati all'amministratore (password): *Carica pacchetto…*, *Aggiorna alla
-X.Y.Z*, *Torna alla versione precedente*. I progetti nel browser non sono toccati dagli aggiornamenti.
-Dettagli per l'amministratore: `docs/INSTALL.md`.
+Quando viene pubblicata una nuova versione, nella barra superiore compare la notifica arancione
+**"Aggiornamento X.Y.Z disponibile"** (il server controlla GitHub ogni 6 ore). Cliccandola si apre la
+finestra ⓘ:
+
+1. l'**amministratore** accede con la propria password;
+2. nella sezione *Aggiornamenti da GitHub* legge le **note di rilascio** di ogni versione disponibile
+   (e può aprirle su GitHub);
+3. preme **Scarica e installa la X.Y.Z**: il server scarica e verifica i pacchetti, poi li installa uno
+   dopo l'altro; la finestra mostra l'avanzamento (download, poi installazione 1/2, 2/2…);
+4. al termine preme **Ricarica** nell'avviso giallo per usare la nuova versione (salvare prima il progetto se ci sono modifiche).
+
+Prima di ogni passo viene fatto un backup; se qualcosa va storto il server torna da solo alla versione
+precedente. *Torna alla versione precedente* annulla l'ultimo aggiornamento. *Controlla ora* verifica
+subito se ci sono novità. *Installazione manuale* serve solo per caricare un pacchetto ricevuto a parte.
+I progetti salvati nel browser non sono toccati dagli aggiornamenti.
 
 ---
 

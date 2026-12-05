@@ -1,6 +1,10 @@
 [Unit]
 Description=VibeCut – servizio di backend (versione, aggiornamenti)
-After=network.target
+After=network-online.target
+Wants=network-online.target
+# gli aggiornamenti in sequenza riavviano il servizio più volte in pochi secondi
+StartLimitIntervalSec=60
+StartLimitBurst=30
 
 [Service]
 Type=simple

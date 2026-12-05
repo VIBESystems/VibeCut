@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { useServices } from '../AppContext';
 import { isDirty, sceneStore, useScene, type DisplayMode } from '../store/sceneStore';
 import { IconFrame, IconHome, IconExport, IconFolder, IconHelp, IconInfo, IconImport, IconNew, IconPanelLeft, IconPanelRight, IconRedo, IconSolid, IconSolidWire, IconUndo, IconWire } from './icons';
@@ -8,8 +9,37 @@ const MODES: { id: DisplayMode; label: string; key: string; Icon: typeof IconSol
   { id: 'solid+wire', label: 'Solido + wireframe', key: '3', Icon: IconSolidWire },
 ];
 
+/** Notifica di aggiornamento: il backend controlla le Release su GitHub; qui solo il riepilogo pubblico. */
+function useUpdateNotice() {
+  const [latest, setLatest] = useState<string | null>(null);
+  useEffect(() => {
+    let stop = false;
+    const load = async () => {
+      try {
+        const r = await fetch('api/updates/remote', { credentials: 'same-origin' });
+        if (!r.ok) return; // nessun backend (sviluppo) o versione senza GitHub
+        const j = (await r.json()) as { available?: boolean; latest?: string | null };
+        if (!stop) setLatest(j.available && j.latest ? j.latest : null);
+      } catch {
+        /* rete o backend non disponibili */
+      }
+    };
+    void load();
+    const t = setInterval(load, 30 * 60000);
+    const onFocus = () => void load();
+    window.addEventListener('vibecut:updates-changed', onFocus);
+    return () => {
+      stop = true;
+      clearInterval(t);
+      window.removeEventListener('vibecut:updates-changed', onFocus);
+    };
+  }, []);
+  return latest;
+}
+
 export function TopBar() {
   const svc = useServices();
+  const updateAvailable = useUpdateNotice();
   const display = useScene((s) => s.display);
   const panels = useScene((s) => s.panels);
   const hasModels = useScene((s) => s.doc.components.length > 0);
@@ -89,6 +119,11 @@ export function TopBar() {
         <button className={`tb-btn icon ${panels.components ? 'on' : ''}`} onClick={() => sceneStore.togglePanel('components')} title="Mostra/nascondi pannello componenti" aria-pressed={panels.components}>
           <IconPanelRight />
         </button>
+        {updateAvailable && (
+          <button className="tb-btn update-badge" onClick={() => svc?.openAbout()} title="È disponibile una nuova versione di VibeCut: apri per i dettagli (accesso amministratore per installarla)">
+            Aggiornamento {updateAvailable} disponibile
+          </button>
+        )}
         <button className="tb-btn icon" onClick={() => svc?.openGuide()} title="Guida (F1)" aria-label="Guida">
           <IconHelp />
         </button>

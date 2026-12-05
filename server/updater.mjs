@@ -40,10 +40,12 @@ function log(msg) {
   appendFileSync(join(UPD, 'update.log'), line + '\n');
   console.log(line);
 }
+/** id della richiesta in elaborazione: il backend lo usa per sapere che l'agente l'ha presa in carico */
+let currentRequest = null;
 function status(st) {
   mkdirSync(UPD, { recursive: true });
   const tmp = join(UPD, '.status.tmp');
-  writeFileSync(tmp, JSON.stringify({ ...st, at: now() }, null, 1));
+  writeFileSync(tmp, JSON.stringify({ ...st, request: currentRequest, at: now() }, null, 1));
   chmodSync(tmp, 0o644);
   renameSync(tmp, join(UPD, 'status.json'));
 }
@@ -81,6 +83,14 @@ function switchCurrent(target) {
 
 function systemctl(...args) {
   if (DRY) return log(`(test) systemctl ${args.join(' ')}`);
+  // azzera il contatore dei riavvii: una sequenza di aggiornamenti non deve far scattare il limite di systemd
+  if (args[0] === 'restart') {
+    try {
+      run('systemctl', ['reset-failed', ...args.slice(1)]);
+    } catch {
+      /* nessuno stato di errore da azzerare */
+    }
+  }
   run('systemctl', args);
 }
 
@@ -262,6 +272,7 @@ async function processRequest() {
     rmSync(work, { force: true });
   }
   if (readJson(join(UPD, 'status.json'), {}).state === 'running' && !process.env.VIBECUT_FORCE) return log('richiesta ignorata: operazione già in corso');
+  currentRequest = typeof req.id === 'string' ? req.id.slice(0, 40) : null;
   try {
     let r;
     if (req.kind === 'apply' && isSemver(req.target)) r = await apply(req.target);

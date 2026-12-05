@@ -257,3 +257,9 @@ pre.log { max-height: 220px; overflow: auto; font-size: 11px; background: var(--
 .guide-nav button { background: none; border: 1px solid var(--line-2); color: var(--text); border-radius: 5px; padding: 5px 10px; cursor: pointer; font-size: 12px; }
 .guide-nav button:disabled { visibility: hidden; }
 @media (max-width: 700px) { .guide-toc { display: none; } }
+.update-badge { background: #4a3410 !important; border: 1px solid #b7791f !important; color: #fbd38d !important; font-weight: 600; white-space: nowrap; }
+.update-badge:hover { background: #5c4114 !important; }
+.remote-box { border: 1px solid var(--line-2); border-radius: 6px; padding: 8px 10px; margin: 6px 0 10px; }
+.remote-box h4, .modal h4 { margin: 8px 0 4px; font-size: 13px; }
+.remote-box details { margin: 4px 0; font-size: 12.5px; }
+.remote-box a { color: var(--accent); }

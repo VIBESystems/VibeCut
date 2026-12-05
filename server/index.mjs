@@ -18,6 +18,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync,
 import { join, basename } from 'node:path';
 import { promisify } from 'node:util';
 import { gunzipSync } from 'node:zlib';
+import { createGithubUpdates } from './github.mjs';
 
 const scrypt = promisify(scryptCb);
 const ENV = process.env;
@@ -182,6 +183,49 @@ function writeRequest(kind, payload) {
   return id;
 }
 
+// aggiornamenti da GitHub Releases
+const gh = createGithubUpdates({
+  stateDir: STATE_DIR,
+  incoming: INCOMING,
+  installedVersion: () => installedManifest().version,
+  semverCmp,
+  readPackageManifest,
+  maxBytes: MAX_UPLOAD,
+  log,
+});
+
+/** Verifica la catena e passa la richiesta all'agente. Errori con `code` HTTP. */
+function requestApply(target) {
+  const installed = installedManifest().version;
+  if (!isSemver(target) || semverCmp(target, installed) <= 0) throw Object.assign(new Error('Versione di destinazione non valida.'), { code: 400 });
+  const st = readJson(join(UPDATER, 'status.json'), { state: 'idle' });
+  if (st.state === 'running') throw Object.assign(new Error('Un aggiornamento è già in corso.'), { code: 409 });
+  let chain;
+  try {
+    chain = updateChain(listPackages(), installed, target); // verifica preliminare: l'agente ricontrolla
+  } catch (e) {
+    throw Object.assign(new Error(e.message), { code: 400 });
+  }
+  const id = writeRequest('apply', { target });
+  gh.setDownload({ state: 'queued', at: Date.now(), id, target });
+  log('info', 'richiesta di aggiornamento', { target, chain: chain.map((c) => c.version) });
+  return { id, chain: chain.map((c) => c.version) };
+}
+
+/** Stato per l'interfaccia: download da GitHub, richiesta in attesa dell'agente, poi stato dell'agente. */
+function currentStatus() {
+  const st = readJson(join(UPDATER, 'status.json'), { state: 'idle' });
+  const d = gh.getDownload();
+  if (d.state === 'downloading') return { state: 'running', step: d.step };
+  if (d.state === 'failed') return { state: 'failed', message: d.message };
+  if (d.state === 'queued') {
+    const agentStarted = st.request === d.id;
+    if (!agentStarted && Date.now() - d.at < 120000) return { state: 'running', step: "avvio dell'installazione" };
+    gh.setDownload({ state: 'idle' });
+  }
+  return st;
+}
+
 export const handler = async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://x');
   const p = url.pathname;
@@ -223,8 +267,9 @@ export const handler = async (req, res) => {
         const installed = installedManifest().version;
         return send(res, 200, { installed, packages: listPackages(), admin: authed(req) });
       }
+      if (p === '/api/updates/remote' && req.method === 'GET') return send(res, 200, gh.summary(authed(req)));
       if (p === '/api/updates/status' && req.method === 'GET') {
-        const st = readJson(join(UPDATER, 'status.json'), { state: 'idle' });
+        const st = currentStatus();
         let logTail = '';
         try {
           logTail = readFileSync(join(UPDATER, 'update.log'), 'utf8').split('\n').slice(-40).join('\n');
@@ -272,30 +317,43 @@ export const handler = async (req, res) => {
       }
       if (p === '/api/updates/apply' && req.method === 'POST') {
         const body = JSON.parse((await readBody(req)).toString('utf8') || '{}');
-        const installed = installedManifest().version;
+        const r = requestApply(String(body.version ?? ''));
+        return send(res, 202, { ok: true, ...r });
+      }
+      if (p === '/api/updates/remote/check' && req.method === 'POST') {
+        await gh.check();
+        return send(res, 200, gh.summary(true));
+      }
+      if (p === '/api/updates/remote/install' && req.method === 'POST') {
+        const body = JSON.parse((await readBody(req)).toString('utf8') || '{}');
         const target = String(body.version ?? '');
-        if (!isSemver(target) || semverCmp(target, installed) <= 0) return send(res, 400, { error: 'Versione di destinazione non valida.' });
-        let chain;
-        try {
-          chain = updateChain(listPackages(), installed, target); // verifica preliminare: l'agente ricontrolla
-        } catch (e) {
-          return send(res, 400, { error: e.message });
-        }
-        const st = readJson(join(UPDATER, 'status.json'), { state: 'idle' });
-        if (st.state === 'running') return send(res, 409, { error: 'Un aggiornamento è già in corso.' });
-        const id = writeRequest('apply', { target });
-        log('info', 'richiesta di aggiornamento', { target, chain: chain.map((c) => c.version) });
-        return send(res, 202, { ok: true, id, chain: chain.map((c) => c.version) });
+        if (!isSemver(target) || semverCmp(target, installedManifest().version) <= 0) return send(res, 400, { error: 'Versione di destinazione non valida.' });
+        if (currentStatus().state === 'running') return send(res, 409, { error: 'Un aggiornamento è già in corso.' });
+        gh.setDownload({ state: 'downloading', step: 'preparazione del download', target });
+        // download e installazione in background: l'interfaccia segue /api/updates/status
+        void (async () => {
+          try {
+            await gh.downloadUpTo(target);
+            requestApply(target);
+          } catch (e) {
+            gh.setDownload({ state: 'failed', message: String(e.message ?? e), target });
+            log('warn', 'aggiornamento da GitHub non riuscito', { target, err: String(e.message ?? e) });
+          }
+        })();
+        log('info', 'aggiornamento da GitHub avviato', { target });
+        return send(res, 202, { ok: true, target });
       }
       if (p === '/api/updates/rollback' && req.method === 'POST') {
+        if (currentStatus().state === 'running') return send(res, 409, { error: 'Un aggiornamento è già in corso.' });
         const id = writeRequest('rollback', {});
+        gh.setDownload({ state: 'queued', at: Date.now(), id });
         log('info', 'richiesta di ripristino della versione precedente');
         return send(res, 202, { ok: true, id });
       }
     }
     return send(res, 404, { error: 'Non trovato' });
   } catch (e) {
-    const code = e.code === 413 ? 413 : e instanceof SyntaxError ? 400 : 500;
+    const code = [400, 409, 413].includes(e.code) ? e.code : e instanceof SyntaxError ? 400 : 500;
     if (code === 500) log('error', 'errore interno', { path: p, err: String(e.stack ?? e) });
     return send(res, code, { error: code === 500 ? 'Errore interno del server.' : e.message });
   }
@@ -303,5 +361,6 @@ export const handler = async (req, res) => {
 
 if (process.argv[1] && import.meta.url.endsWith(basename(process.argv[1]))) {
   createServer(handler).listen(PORT, HOST, () => log('info', 'VibeCut backend avviato', { host: HOST, port: PORT, version: installedManifest().version }));
+  gh.start();
   process.on('SIGTERM', () => process.exit(0));
 }

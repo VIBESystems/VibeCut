@@ -15,6 +15,20 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+## [1.1.0] – 2026-12-05
+
+### Aggiunto
+- Aggiornamenti da GitHub: il server controlla periodicamente le Release di `VIBESystems/VibeCut` e l'applicazione mostra la notifica "Aggiornamento X.Y.Z disponibile" a tutti gli utenti.
+- Finestra ⓘ, dopo l'accesso amministratore: note di rilascio delle versioni disponibili, *Scarica e installa* (download dei pacchetti della sequenza con verifica SHA-256 e installazione con backup e ripristino automatico), *Controlla ora*.
+- `npm run release -- <patch|minor|major> --publish`: commit, tag, push e pubblicazione della Release su GitHub in un solo comando.
+
+### Modificato
+- L'interfaccia segue l'aggiornamento dal momento della richiesta fino alla presa in carico dell'agente (niente stati vecchi mostrati per qualche secondo).
+- Avviso di versione diversa con pulsante *Ricarica*; chi non è amministratore vede quale versione è disponibile.
+
+### Corretto
+- Una sequenza di aggiornamenti poteva far scattare il limite di riavvii di systemd lasciando il servizio fermo (`StartLimitBurst=30`, `reset-failed` prima di ogni riavvio).
+
 ## [1.0.1] – 2026-12-05
 
 ### Aggiunto

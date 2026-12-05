@@ -4,7 +4,8 @@
 
 | Data | Versione | Modifica |
 |---|---|---|
-| 2026-12-05 | 1.0.0+ | Aggiunto `docs/MANUALE-UTENTE.md` (manuale d'uso), mostrato anche nell'app dalla guida in linea (`GuideDialog`). |
+| 2026-12-05 | 1.1.0 | Aggiornamenti da GitHub Releases (`server/github.mjs`), endpoint `/api/updates/remote*`, `release --publish`, `test-github-update-docker.sh`; INSTALL e manuale aggiornati. |
+| 2026-12-05 | 1.0.1 | Aggiunto `docs/MANUALE-UTENTE.md` (manuale d'uso), mostrato anche nell'app dalla guida in linea (`GuideDialog`). |
 | 2026-12-05 | 1.0.0 | Fasi 2–10: architettura a versioni di geometria e operazioni, protocollo worker aggiornato, struttura del codice, progetti (IndexedDB), backend e deploy su Ubuntu, tutti i comandi di test; aggiunti `INSTALL.md`, `PHASE-2…10-REPORT.md`, `CHANGELOG.md`; `GEOMETRY-ENGINE.md` aggiornato con le modifiche della Fase 5. |
 | 2026-12-04 | 0.1.0 | Fase 1: struttura applicazione, viewer, import STL/OBJ/3MF, protocollo worker multi-modello, nuovi comandi e test; aggiunti `docs/VIEWER.md` e `docs/PHASE-1-REPORT.md`. |
 | 2026-12-04 | 0.0.1 | Prima stesura (Fase 0): architettura, moduli, protocollo worker, test. |
@@ -67,6 +68,7 @@ src/
 server/
   index.mjs                      backend: /api/health, /api/version, /api/auth/*, /api/updates/*
   updater.mjs                    agente di aggiornamento (root) e CLI
+  github.mjs                     controllo delle Release GitHub, download verificato (SHA-256 + manifest)
 deploy/                          install.sh, unità systemd, template Nginx, env di esempio, logrotate, CLI
 scripts/                         test (run-*-tests), release.mjs, test-ubuntu-docker.sh, generatori di modelli
 ```
@@ -114,6 +116,16 @@ quale applica pacchetti sequenziali con backup, cambio atomico del link `current
 e ripristino automatico. Sessioni amministratore: token in cookie HttpOnly/SameSite=Strict, salvati sul
 server solo come hash SHA-256; password con scrypt; 5 tentativi al minuto per IP.
 
+Aggiornamenti da GitHub (dalla 1.1.0): `server/github.mjs` interroga `GET /repos/{repo}/releases` ogni
+`VIBECUT_UPDATE_CHECK_HOURS` ore e considera le Release non bozza con tag `vX.Y.Z` e allegati
+`vibecut-X.Y.Z.tar.gz` + `.sha256`. Endpoint: `GET /api/updates/remote` (pubblico: `available`, `latest`;
+con sessione amministratore anche note e dimensioni), `POST /api/updates/remote/check`,
+`POST /api/updates/remote/install {version}` (download della catena in `updates/incoming`, verifica
+SHA-256 e manifest, poi la stessa richiesta `apply` all'agente). `/api/updates/status` riporta anche il
+download e l'attesa della presa in carico (l'agente scrive in `status.json` l'id della richiesta).
+L'unità `vibecut.service` ha `StartLimitBurst=30` e l'agente esegue `reset-failed` prima di ogni riavvio,
+perché una sequenza di aggiornamenti riavvia il servizio più volte in pochi secondi.
+
 ## 7. Convenzioni
 
 - Unità: millimetri (3MF convertito dalla sua unità; STL/OBJ secondo l'unità scelta all'import). Z in alto.
@@ -131,7 +143,8 @@ server solo come hash SHA-256; password con scrypt; 5 tentativi al minuto per IP
 | `npm test` | typecheck + tutte le suite (sotto) |
 | `npm run test:model` / `test:repair` / `test:planecut` / `test:surfacecut` / `test:connectors` / `test:components` / `test:export` / `test:project` / `test:server` / `test:engine` / `test:io` | suite delle Fasi 2–10, motore Fase 0, importazione |
 | `bash scripts/test-ubuntu-docker.sh [pacchetto] [--keep]` | installazione e aggiornamenti in Ubuntu 24.04 (Docker + systemd) |
-| `npm run release -- [patch\|minor\|major] [--first]` | pacchetto `release/vibecut-X.Y.Z.tar.gz` |
+| `npm run release -- [patch\|minor\|major] [--first] [--publish]` | pacchetto `release/vibecut-X.Y.Z.tar.gz`; con `--publish` anche tag e Release GitHub |
+| `bash scripts/test-github-update-docker.sh <partenza> <nuovo> [--ui]` | aggiornamenti da GitHub in Ubuntu 24.04 (Docker) con Release simulate e controllo del GitHub reale |
 | `npm run build` | build statica in `dist/` |
 | `npm run dev` | server di sviluppo (avviato dall'utente) |
 
@@ -141,7 +154,12 @@ server solo come hash SHA-256; password con scrypt; 5 tentativi al minuto per IP
 
 ## Changelog dell'applicazione
 
-### Non rilasciato
+### 1.1.0 – 2026-12-05
+- Aggiornamenti da GitHub: notifica nella barra superiore, note di rilascio, *Scarica e installa* con verifica SHA-256 e installazione in sequenza; *Controlla ora*.
+- `npm run release -- … --publish`.
+- Corretto: una sequenza di aggiornamenti poteva far scattare il limite di riavvii di systemd (servizio fermo).
+
+### 1.0.1 – 2026-12-05
 - Guida in linea: il manuale d'uso è incluso nella build e si apre con il pulsante ? o F1.
 
 ### 1.0.0 – 2026-12-05 – Fasi 2–10

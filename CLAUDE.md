@@ -4,7 +4,7 @@
 Web app (React + TS + Three.js) per preparare modelli 3D alla stampa. Elaborazione geometrica SOLO nel
 browser (Web Worker + WASM); il server (Ubuntu, Nginx + backend Node senza dipendenze) serve i file
 statici e gestisce versione/aggiornamenti. I modelli non vanno MAI inviati al server.
-Stato: **versione 1.0.0, Fasi 0–10 completate** (rapporti in `docs/PHASE-*-REPORT.md`). Nuove funzionalità
+Stato: **versione 1.1.0, Fasi 0–10 completate** + aggiornamenti da GitHub (rapporti in `docs/PHASE-*-REPORT.md`). Nuove funzionalità
 solo su richiesta dell'utente.
 
 ## Regole di lavoro
@@ -16,7 +16,8 @@ solo su richiesta dell'utente.
 - Non introdurre dipendenze senza verificarne la licenza (MeshLib escluso: non commerciale).
 - Non modificare il motore di taglio validato (`src/engine/` file della Fase 0) senza necessità documentata
   (modifiche della Fase 5 documentate in `docs/GEOMETRY-ENGINE.md`).
-- Rilasci: modifiche in `CHANGELOG.md` sotto "## [Non rilasciato]", poi `npm run release -- patch|minor|major`.
+- Rilasci: modifiche in `CHANGELOG.md` sotto "## [Non rilasciato]", commit, poi `npm run release -- patch|minor|major --publish`
+  (tag + Release GitHub: le installazioni ≥ 1.1.0 la notificano). Pubblicare solo su richiesta dell'utente.
   Mai caricare pacchetti su server reali senza ordine esplicito. Verifica installazione: `scripts/test-ubuntu-docker.sh`.
 - `docs/TECHNICAL-DOCS.md` ha DUE changelog: documentazione (in alto) e applicazione (in fondo).
 - Proporre commit a fine feature, ma eseguirli solo su richiesta.
@@ -53,4 +54,4 @@ solo su richiesta dell'utente.
 ## Comandi
 `npm test` (typecheck + tutte le suite) · `npm run test:<model|repair|planecut|surfacecut|connectors|components|export|project|server|engine|io>` ·
 `npm run gen-models[:xl]` · `npm run build` · `npm run release -- [patch|minor|major|--first]` ·
-`bash scripts/test-ubuntu-docker.sh [pacchetto] [--keep]`
+`bash scripts/test-ubuntu-docker.sh [pacchetto] [--keep]` · `bash scripts/test-github-update-docker.sh <partenza> <nuovo> [--ui]`
