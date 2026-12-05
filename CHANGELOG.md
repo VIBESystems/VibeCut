@@ -15,6 +15,8 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+## [1.2.0] – 2026-12-05
+
 ### Aggiunto
 - **Colori per lo slicer (stampa multicolore)**: nuovo strumento **Colora** con filamenti numerati come nello slicer (1 = primo estrusore/slot AMS), modalità **Riempimento** (colora la zona collegata e si ferma agli spigoli più acuti dell'angolo scelto o dove inizia un altro colore; *Intero guscio*; *Solo facce simili*), **Pennello** (raggio in mm, solo le facce rivolte verso di te), **Triangolo**, **Gomma**, *Cancella colori*, *Colora il resto*, filamento base per componente.
 - Importazione 3MF dei colori degli slicer: pittura multicolore di **Bambu Studio / OrcaSlicer** (`paint_color`) e **PrusaSlicer** (`mmu_segmentation`), anche dei triangoli dipinti solo in parte (suddivisi in triangoli veri, mesh sempre chiusa); estrusore per oggetto e per parte; colori dei filamenti dalla configurazione del progetto; colori per triangolo della specifica 3MF. I filamenti del file si uniscono a quelli del progetto (stesso colore = stesso filamento).
