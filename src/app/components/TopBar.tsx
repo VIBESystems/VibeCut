@@ -1,6 +1,6 @@
 import { useServices } from '../AppContext';
 import { isDirty, sceneStore, useScene, type DisplayMode } from '../store/sceneStore';
-import { IconFrame, IconHome, IconExport, IconFolder, IconInfo, IconImport, IconNew, IconPanelLeft, IconPanelRight, IconRedo, IconSolid, IconSolidWire, IconUndo, IconWire } from './icons';
+import { IconFrame, IconHome, IconExport, IconFolder, IconHelp, IconInfo, IconImport, IconNew, IconPanelLeft, IconPanelRight, IconRedo, IconSolid, IconSolidWire, IconUndo, IconWire } from './icons';
 
 const MODES: { id: DisplayMode; label: string; key: string; Icon: typeof IconSolid }[] = [
   { id: 'solid', label: 'Solido', key: '1', Icon: IconSolid },
@@ -88,6 +88,9 @@ export function TopBar() {
         </button>
         <button className={`tb-btn icon ${panels.components ? 'on' : ''}`} onClick={() => sceneStore.togglePanel('components')} title="Mostra/nascondi pannello componenti" aria-pressed={panels.components}>
           <IconPanelRight />
+        </button>
+        <button className="tb-btn icon" onClick={() => svc?.openGuide()} title="Guida (F1)" aria-label="Guida">
+          <IconHelp />
         </button>
         <button className="tb-btn icon" onClick={() => svc?.openAbout()} title="Informazioni e aggiornamenti" aria-label="Informazioni e aggiornamenti">
           <IconInfo />

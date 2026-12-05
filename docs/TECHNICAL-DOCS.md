@@ -4,6 +4,7 @@
 
 | Data | Versione | Modifica |
 |---|---|---|
+| 2026-12-05 | 1.0.0+ | Aggiunto `docs/MANUALE-UTENTE.md` (manuale d'uso), mostrato anche nell'app dalla guida in linea (`GuideDialog`). |
 | 2026-12-05 | 1.0.0 | Fasi 2–10: architettura a versioni di geometria e operazioni, protocollo worker aggiornato, struttura del codice, progetti (IndexedDB), backend e deploy su Ubuntu, tutti i comandi di test; aggiunti `INSTALL.md`, `PHASE-2…10-REPORT.md`, `CHANGELOG.md`; `GEOMETRY-ENGINE.md` aggiornato con le modifiche della Fase 5. |
 | 2026-12-04 | 0.1.0 | Fase 1: struttura applicazione, viewer, import STL/OBJ/3MF, protocollo worker multi-modello, nuovi comandi e test; aggiunti `docs/VIEWER.md` e `docs/PHASE-1-REPORT.md`. |
 | 2026-12-04 | 0.0.1 | Prima stesura (Fase 0): architettura, moduli, protocollo worker, test. |
@@ -50,7 +51,7 @@ src/
     tools/                       registro strumenti + Seleziona, Trasforma, Riparazione, Taglio planare,
                                  Taglio lungo la superficie (surfacePathEditor), Incastri
     components/                  TopBar, ToolPanel (+ Cronologia), ComponentsPanel, StatusBar,
-                                 ExportDialog, ProjectsDialog, AboutDialog, NumberField, icons
+                                 ExportDialog, ProjectsDialog, AboutDialog, GuideDialog, NumberField, icons
   viewer/                        SceneViewer (cache GPU per geometria, gizmo, sezioni, overlay), AxesGizmo, sectionContour
   model/                         (eseguito nel worker)
     geometryStore.ts             versioni di geometria immutabili (id), prepareGeometry / restoreGeometry
@@ -139,6 +140,9 @@ server solo come hash SHA-256; password con scrypt; 5 tentativi al minuto per IP
 ---
 
 ## Changelog dell'applicazione
+
+### Non rilasciato
+- Guida in linea: il manuale d'uso è incluso nella build e si apre con il pulsante ? o F1.
 
 ### 1.0.0 – 2026-12-05 – Fasi 2–10
 - Fase 2: geometrie a versioni immutabili, trasformazioni (gizmo e valori numerici), unità, annulla/ripeti.

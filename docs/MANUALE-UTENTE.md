@@ -1,0 +1,250 @@
+# VibeCut – Manuale d'uso
+
+VibeCut prepara i modelli 3D per la stampa: li importa, li controlla e ripara, li taglia in parti
+stampabili, aggiunge gli incastri per riassemblarle e li esporta per lo slicer.
+
+**Tutto il lavoro avviene nel tuo browser**: i modelli non vengono mai inviati al server e i progetti
+restano salvati sul computer che stai usando.
+
+---
+
+## 1. L'interfaccia
+
+| Zona | Contenuto |
+|---|---|
+| **Barra superiore** | Nuovo, Progetti, Importa, Esporta, Annulla/Ripeti, viste, modalità di visualizzazione, pannelli, ⓘ Informazioni, ? Guida |
+| **Pannello Strumenti** (sinistra) | strumenti di lavoro, opzioni dello strumento attivo, Visualizzazione, Cronologia, Importazione, Navigazione |
+| **Vista 3D** (centro) | il modello, la griglia del piano e l'indicatore degli assi XYZ |
+| **Pannello Componenti** (destra) | elenco di componenti e gruppi, azioni, proprietà e analisi del componente selezionato |
+| **Barra di stato** (in basso) | operazione in corso, numero di componenti e triangoli, memoria, unità, fps |
+
+Il nome del progetto compare accanto al logo; il pallino **•** indica modifiche non salvate.
+
+### Navigare nella vista 3D
+- **Tasto sinistro**: ruota · **tasto destro** (o Shift + sinistro): sposta · **rotella**: zoom.
+- **Vista iniziale** (H) · **Inquadra** la selezione o tutto (F) · doppio clic su un componente nell'elenco per inquadrarlo.
+- Modalità: **Solido** (1), **Wireframe** (2), **Solido + wireframe** (3).
+- Nel pannello Strumenti → *Visualizzazione* si accendono/spengono indicatore assi, griglia e bounding box.
+
+### Scorciatoie
+| Tasti | Azione |
+|---|---|
+| Ctrl/⌘ + O | importa file |
+| Ctrl/⌘ + S | salva il progetto |
+| Ctrl/⌘ + E | esporta |
+| Ctrl/⌘ + Z · Ctrl/⌘ + Y (o Ctrl/⌘ + Maiusc + Z) | annulla · ripeti |
+| 1 / 2 / 3 | solido / wireframe / solido + wireframe |
+| F · H | inquadra · vista iniziale |
+| Canc / Backspace | elimina i componenti selezionati (annullabile) |
+| F1 | apre questa guida |
+| Esc | deseleziona / esce dall'azione in corso |
+
+---
+
+## 2. Importare un modello
+
+- Pulsante **Importa**, **Ctrl/⌘ + O** oppure **trascina i file** sulla vista 3D. Si possono importare più file insieme.
+- Formati: **STL** (binario e ASCII), **OBJ** (anche con più oggetti), **3MF** (più oggetti, trasformazioni, unità, colori e materiali; anche i progetti di Bambu Studio con i colori dei filamenti).
+- **Unità**: 3MF dichiara la propria unità ed è convertito in millimetri. STL e OBJ non hanno unità: scegli
+  prima nel pannello Strumenti → *Importazione* l'unità dei file (millimetri, centimetri, metri, pollici).
+  Se ti accorgi dopo che le dimensioni sono sbagliate, usa *Trasforma* → **Converti unità della geometria in mm**.
+- Dopo l'importazione ogni oggetto diventa un **componente** e viene **analizzato automaticamente**:
+  il pannello Proprietà mostra dimensioni, triangoli, volume, superficie e lo stato della mesh.
+
+**Nuovo** svuota la scena (chiede conferma). Il lavoro precedente resta recuperabile se era salvato in un progetto.
+
+---
+
+## 3. Selezionare e gestire i componenti
+
+- **Clic** su un modello nella vista o su una riga dell'elenco; **Shift/⌘ + clic** per la selezione multipla;
+  **Esc** o clic sullo sfondo per deselezionare.
+- Nell'elenco: occhio = visibilità, cestino = elimina, **doppio clic sul nome** = rinomina, quadratino colorato = colore.
+- Azioni del pannello: **Duplica**, **Raggruppa** (più componenti selezionati), **Togli dal gruppo**,
+  **Posizione originale** (annulla gli spostamenti del componente).
+- **Gruppi**: si espandono/chiudono, si rinominano e si nascondono insieme; cliccando il gruppo si selezionano
+  tutti i suoi componenti. All'esportazione in 3MF un gruppo diventa **un oggetto con più parti**.
+- **Proprietà**: nome e colore modificabili, origine del file, dimensioni, bounding box, volume, superficie,
+  gusci, materiale (dai 3MF) e risultato dell'analisi.
+
+---
+
+## 4. Trasformare (strumento Trasforma)
+
+1. Seleziona uno o più componenti e scegli **Trasforma**.
+2. Modalità **Sposta / Ruota / Scala**: trascina le maniglie nella vista oppure scrivi i valori:
+   - *Posizione (mm)*, *Rotazione (°)*, *Scala* (con **Scala uniforme** per mantenere le proporzioni);
+   - con più componenti selezionati si inserisce uno spostamento *Δ (mm)* applicato a tutti.
+3. *Normalizzazione*:
+   - **Porta il punto più basso a Z = 0** – appoggia il modello sul piano;
+   - **Centra la bounding box sull'origine in X e Y**;
+   - **Converti unità della geometria in mm** – per STL/OBJ importati con l'unità sbagliata.
+
+Le trasformazioni non modificano la geometria originale: **Posizione originale** riporta il componente com'era.
+
+---
+
+## 5. Analisi e riparazione
+
+Un modello è stampabile (e tagliabile) solo se è un **solido chiuso e manifold**. Seleziona **un** componente e scegli **Analisi e riparazione**.
+
+### Leggere l'analisi
+In alto il verdetto (*Solido chiuso* o il problema principale), poi l'elenco dei problemi con gravità,
+quantità e descrizione:
+
+| Problema | Significato |
+|---|---|
+| Buchi / bordi aperti | la superficie non è chiusa |
+| Spigoli non-manifold | uno spigolo condiviso da più di due triangoli |
+| Normali invertite | alcuni triangoli guardano verso l'interno |
+| Triangoli degeneri / duplicati | triangoli senza area o ripetuti |
+| Gusci compenetrati / auto-intersezioni | parti del modello che si attraversano |
+| Cavità | vuoti interni chiusi (non sempre un errore) |
+
+Accanto a ogni problema, **Ripara** applica la correzione specifica.
+
+### Riparare
+- **Riparazione automatica** (consigliata): rimozione duplicati, triangoli degeneri, correzione normali,
+  correzione non-manifold, chiusura buchi. *Buchi: max spigoli* limita la dimensione dei buchi da chiudere (0 = tutti).
+- Riparazioni singole: **Rimozione duplicati**, **Rimozione triangoli degeneri**, **Correzione normali**,
+  **Correzione non-manifold**, **Chiusura buchi**.
+- *Gusci e booleane*: **Separa componenti** (un componente per ogni guscio), **Unisci gusci** (unione
+  booleana dei gusci che si compenetrano; richiede gusci già chiusi), **Rimuovi gusci piccoli** (sotto la soglia % di volume).
+- *Ultima risorsa*: **Ricostruzione volumetrica** ricalcola tutta la superficie alla *Risoluzione (mm)*
+  indicata. Chiude qualunque modello ma **perde i dettagli più piccoli della risoluzione**.
+- **crea una copia riparata** lascia invariato il componente e aggiunge la copia.
+
+Dopo ogni riparazione la tabella *Prima / Dopo* mostra cosa è cambiato. Ogni riparazione si annulla con Ctrl/⌘ + Z.
+
+---
+
+## 6. Taglio planare
+
+1. Seleziona **un** componente e scegli **Taglio planare**. Il modello deve essere un solido chiuso.
+2. Posiziona il piano trascinandolo nella vista (maniglie sposta/ruota) o con i valori *Punto (mm)*,
+   *Inclinazione (°)* e *Direzione (°)*. Il pulsante di inversione scambia lato + e lato −.
+3. Più piani: **+** aggiunge un piano, **−** rimuove quello attivo. *Serie di piani paralleli* crea
+   *Numero* piani distanziati di *Passo (mm)* attorno al piano attivo (per affettare un modello alto).
+4. *Anteprima*: **Intero**, **Lato +**, **Lato −** per controllare cosa resterà da ogni parte; la sezione è evidenziata.
+5. *Taglio*: **Mantieni** entrambi i lati o solo uno; **separa le parti non connesse** crea un componente
+   per ogni pezzo staccato (es. due braccia tagliate dallo stesso piano).
+6. **Esegui taglio**. Il risultato è verificato: ogni parte è un solido chiuso e indipendente, e la faccia
+   di taglio viene memorizzata per gli incastri.
+
+Se il piano non attraversa il modello o il modello non è chiuso, il taglio viene rifiutato con un messaggio.
+
+---
+
+## 7. Taglio lungo la superficie
+
+Taglia seguendo una linea disegnata sul modello (es. attorno a una spalla), con una superficie di
+taglio che non deve essere piana.
+
+1. Seleziona **un** componente e scegli **Taglio lungo la superficie**.
+2. Modalità **Disegna**: clic = aggiunge un punto · clic e trascina = mano libera · clic sul primo punto
+   (verde) = chiude il percorso. In disegno il **tasto destro ruota** la vista (Shift + destro sposta) per raggiungere le zone nascoste.
+3. Modalità **Modifica**: trascina un punto · Alt + clic lo elimina · clic sulla superficie ne inserisce uno.
+   **Naviga** usa i tasti normali della vista.
+4. Strumenti del percorso: **Annulla punto**, **Ripeti**, rimuovi ultimo, svuota, **Chiudi percorso** /
+   **Riapri**, **Leviga** (addolcisce gli zig-zag), **Ricampiona** (punti equidistanti).
+   **raggi X** mostra il percorso anche dietro il modello.
+5. **Salva percorso** per riusarlo (anche dopo aver riaperto il progetto): *Percorsi salvati* → Modifica / Elimina.
+6. Con il percorso chiuso: lascia attiva **verifica auto-intersezioni (consigliata)** ed **Esegui taglio**.
+   Risultato: 2 solidi chiusi e indipendenti; la parte staccata viene selezionata.
+
+**Consigli**: il percorso deve girare completamente attorno alla zona da staccare e non incrociarsi;
+attorno a un foro o a una maniglia (es. un anello) un solo percorso non separa il modello. Percorsi molto
+frastagliati vengono rifiutati: usa *Leviga*. Il messaggio d'errore indica sempre il motivo.
+
+---
+
+## 8. Incastri
+
+Aggiunge perni e sedi sulle facce di taglio per riassemblare le parti stampate.
+
+1. Seleziona **le due parti** ottenute dallo stesso taglio (Shift/⌘ + clic) e scegli **Incastri**.
+   **Inverti A / B** scambia le parti (A riceve il perno, B la sede).
+2. *Tipo*:
+   - **Forma**: perno cilindrico, perno conico, perno rettangolare, personalizzato (poligono a N lati);
+   - **Incastro**: *maschio su A / femmina su B* (perno unito ad A) oppure *perno separato* (sedi su
+     entrambe le parti e perni come componenti da stampare a parte).
+3. *Dimensioni (mm)*: diametro (o larghezza × profondità, lati), *Altezza (in B)*, *Radice in A* /
+   *Profondità in A*, *Smusso*.
+4. *Tolleranze (mm)*: **Gioco radiale** e **Gioco in profondità**. *Suggerimento resina* (0,10 / 0,20) e
+   *Suggerimento FDM* (0,20 / 0,40) sono **valori iniziali indicativi**: verificali con una stampa di prova del tuo materiale.
+5. *Posizione e orientamento*: **Posiziona automaticamente** (*Numero* incastri, *Distanza dai bordi*) oppure
+   **Aggiungi con clic** (B viene nascosta: clicca sulla faccia tagliata di A). Asse: normale della faccia di
+   taglio o personalizzato. Ogni posizione si può rimuovere; **Svuota** le toglie tutte.
+6. *Anteprima* e **Vista esplosa** per controllare; poi **Crea incastri**.
+
+Gli incastri non validi non vengono creati: sede che sfonda la parete, perno troppo vicino al bordo,
+interferenza fra incastri. Selezionando di nuovo le parti puoi modificarli (**Aggiorna incastri**) o **Elimina incastri**.
+
+---
+
+## 9. Colori, materiali e gruppi
+
+- Colore: quadratino nell'elenco o campo *Colore* nelle Proprietà.
+- I colori e i materiali dei file 3MF (e dei progetti Bambu Studio) vengono letti all'importazione.
+- All'esportazione 3MF ogni componente porta nome e colore come materiale; i gruppi diventano oggetti con più parti.
+
+---
+
+## 10. Esportare per la stampa
+
+**Esporta** (Ctrl/⌘ + E):
+
+| Opzione | Scelte |
+|---|---|
+| Formato | **3MF** (consigliato: nomi, colori, gruppi, unità in mm) · **STL** (solo geometria) · **OBJ** (+ file MTL con i colori, in ZIP) |
+| Contenuto | modello completo (componenti visibili) o componenti selezionati |
+| File | un unico file o un file per componente (archivio ZIP) |
+| Posizione | mantieni le posizioni della scena, oppure **appoggia sul piano** (Z = 0) con centratura sul piatto (predefinito 128 × 128 mm, piatti da 256 mm come Bambu Lab X1/P1/A1) |
+| Verifica | esporta solo geometrie chiuse e verificate (blocca), oppure esporta comunque con avviso |
+| Colori e materiali | inclusi quando il formato li supporta |
+
+Il file viene creato nel browser e scaricato. **Bambu Studio**: il 3MF si apre con nomi e parti dei gruppi;
+i colori sono scritti come materiali standard 3MF, ma Bambu Studio non li abbina automaticamente ai filamenti:
+assegna tu il filamento a ogni oggetto.
+
+---
+
+## 11. Progetti, salvataggio e cronologia
+
+- **Progetti** (barra superiore): **Salva progetto** / **Salva** / **Salva come nuovo**, e l'elenco dei
+  progetti salvati con **Apri**, **Rinomina**, **Elimina**. **Ctrl/⌘ + S** salva rapidamente.
+- Un progetto contiene tutto: modelli originali e lavorati, componenti, colori, gruppi, tagli, percorsi,
+  incastri, riparazioni, impostazioni e la **cronologia completa**.
+- I progetti sono salvati **solo in questo browser** su questo computer. Cancellare i dati di navigazione
+  del sito li elimina; da un altro computer o browser non sono visibili. Per portare un lavoro altrove, esportalo.
+- **Salvataggio automatico**: dopo ogni modifica. Se il browser si chiude o la pagina si ricarica con
+  modifiche non salvate, alla riapertura VibeCut propone **Ripristina** o **Scarta**. Chiudendo la pagina con modifiche non salvate il browser chiede conferma.
+- **Annulla / Ripeti** e pannello **Cronologia**: elenco di tutte le operazioni; un clic riporta il lavoro a
+  quello stato (gli stati successivi restano disponibili finché non fai una nuova modifica). Fino a 100 stati.
+
+---
+
+## 12. Informazioni e aggiornamenti
+
+Il pulsante **ⓘ** mostra la versione dell'applicazione e del server. Se compare l'avviso di versione
+diversa, ricarica la pagina (Ctrl/⌘ + Maiusc + R).
+
+Gli **aggiornamenti** sono riservati all'amministratore (password): *Carica pacchetto…*, *Aggiorna alla
+X.Y.Z*, *Torna alla versione precedente*. I progetti nel browser non sono toccati dagli aggiornamenti.
+Dettagli per l'amministratore: `docs/INSTALL.md`.
+
+---
+
+## 13. Problemi comuni
+
+| Problema | Soluzione |
+|---|---|
+| La pagina non si apre scrivendo solo l'indirizzo IP | scrivi l'indirizzo completo con **http://** davanti (il browser prova https) |
+| Il modello è minuscolo o enorme | unità sbagliata: *Trasforma* → Converti unità della geometria in mm, oppure reimporta scegliendo l'unità |
+| "Il modello non è un solido chiuso e manifold" | *Analisi e riparazione* → Riparazione automatica; se non basta, Ricostruzione volumetrica |
+| Il taglio lungo la superficie viene rifiutato | il percorso non circonda tutta la zona, si incrocia o è troppo frastagliato: chiudilo bene, usa *Leviga* |
+| "Le due parti non condividono una faccia di taglio" | per gli incastri seleziona due parti ottenute dallo stesso taglio |
+| Incastro rifiutato | riduci diametro/altezza, aumenta la distanza dai bordi o riduci il numero |
+| L'esportazione è bloccata | un componente non è chiuso: riparalo, oppure scegli "esporta comunque, con avviso" |
+| Lo slicer dice che l'oggetto è fuori dal piatto o sotto il piano | esporta con **appoggia sul piano** e centra sul piatto della tua stampante |
+| Modelli molto grandi lenti | nascondi i componenti che non servono, usa la modalità Solido, chiudi altre schede pesanti |

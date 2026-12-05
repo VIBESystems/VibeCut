@@ -5,6 +5,7 @@ import { ComponentsPanel } from './components/ComponentsPanel';
 import { ExportDialog } from './components/ExportDialog';
 import { ProjectsDialog } from './components/ProjectsDialog';
 import { AboutDialog } from './components/AboutDialog';
+import { GuideDialog } from './components/GuideDialog';
 import { ProjectService } from './services/projectService';
 import { AUTOSAVE_ID, type ProjectSummary } from '../model/projectDb';
 import { IconClose } from './components/icons';
@@ -24,6 +25,7 @@ export function App() {
   const [exportOpen, setExportOpen] = useState(false);
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
   const [recover, setRecover] = useState<ProjectSummary | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const panels = useScene((s) => s.panels);
@@ -66,6 +68,7 @@ export function App() {
       projects,
       openProjects: () => setProjectsOpen(true),
       openAbout: () => setAboutOpen(true),
+      openGuide: () => setGuideOpen(true),
     });
     // recupero della sessione dopo una chiusura accidentale
     void projects.findRecoverable().then((r) => r && setRecover(r));
@@ -96,6 +99,11 @@ export function App() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
         e.preventDefault();
         fileRef.current?.click();
+        return;
+      }
+      if (e.key === 'F1') {
+        e.preventDefault();
+        setGuideOpen(true);
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
@@ -198,6 +206,7 @@ export function App() {
         {exportOpen && <ExportDialog onClose={() => setExportOpen(false)} />}
         {projectsOpen && <ProjectsDialog onClose={() => setProjectsOpen(false)} />}
         {aboutOpen && <AboutDialog onClose={() => setAboutOpen(false)} />}
+        {guideOpen && <GuideDialog onClose={() => setGuideOpen(false)} />}
         {recover && (
           <div className="modal-backdrop">
             <div className="modal" role="dialog" aria-modal="true" aria-labelledby="rec-title">

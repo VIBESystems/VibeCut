@@ -39,9 +39,10 @@ dell'applicazione o `sudo vibecut update vibecut-X.Y.Z.tar.gz`. Dettagli: **`doc
 
 ## Scorciatoie
 Ctrl/⌘+O importa · Ctrl/⌘+S salva il progetto · Ctrl/⌘+E esporta · Ctrl/⌘+Z / Ctrl/⌘+Y annulla/ripeti ·
-1/2/3 modalità di visualizzazione · F inquadra · H vista iniziale · Canc elimina · Esc deseleziona.
+1/2/3 modalità di visualizzazione · F inquadra · H vista iniziale · Canc elimina · Esc deseleziona · F1 guida.
 
 ## Documentazione
+- `docs/MANUALE-UTENTE.md` – **manuale d'uso** (consultabile anche nell'app: pulsante ? o F1)
 - `docs/INSTALL.md` – installazione, configurazione, aggiornamento, ripristino
 - `docs/TECHNICAL-DOCS.md` – architettura, protocollo del worker, comandi, changelog
 - `docs/GEOMETRY-ENGINE.md` – motore di taglio; `docs/VIEWER.md` – viewer e importatori

@@ -9,6 +9,7 @@ export interface AppServices {
   projects: ProjectService;
   openProjects: () => void;
   openAbout: () => void;
+  openGuide: () => void;
   openImportDialog: () => void;
   requestNew: () => void;
   openExport: () => void;

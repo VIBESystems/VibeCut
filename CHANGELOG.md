@@ -15,6 +15,9 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+### Aggiunto
+- Manuale d'uso (`docs/MANUALE-UTENTE.md`) e guida in linea nell'applicazione (pulsante ? nella barra superiore, tasto F1).
+
 ## [1.0.0] – 2026-12-05
 
 ### Aggiunto
