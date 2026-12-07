@@ -15,6 +15,8 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+## [1.3.0] – 2026-12-07
+
 ### Aggiunto
 - Taglio planare limitato a una zona ("Larghezza del taglio"): con *limita il taglio a una zona del piano* si regolano larghezza e altezza del piano e vengono tagliati solo i contorni della sezione dentro la zona (in rosso); quelli fuori (in grigio, es. una spada alla stessa altezza del collo) restano interi. La zona si sposta con il gizmo e si ruota attorno alla normale in "Ruota piano". Le parti riunite conservano volume e colori; se le sezioni scelte non separano il modello il taglio viene rifiutato con un messaggio.
 
