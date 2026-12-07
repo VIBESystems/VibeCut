@@ -4,8 +4,8 @@
 Web app (React + TS + Three.js) per preparare modelli 3D alla stampa. Elaborazione geometrica SOLO nel
 browser (Web Worker + WASM); il server (Ubuntu, Nginx + backend Node senza dipendenze) serve i file
 statici e gestisce versione/aggiornamenti. I modelli non vanno MAI inviati al server.
-Stato: **versione 1.1.0, Fasi 0–10 completate** + aggiornamenti da GitHub (rapporti in `docs/PHASE-*-REPORT.md`).
-In [Non rilasciato] (futura 1.2.0): colori per triangolo/filamenti per gli slicer (strumento Colora) e incastri automatici. Nuove funzionalità
+Stato: **versione 1.2.2, Fasi 0–10 completate** + aggiornamenti da GitHub (rapporti in `docs/PHASE-*-REPORT.md`).
+Rilasciate 1.2.x (colori per gli slicer, incastri automatici). In [Non rilasciato] (futura 1.3.0): taglio planare limitato a una zona. Nuove funzionalità
 solo su richiesta dell'utente.
 
 ## Regole di lavoro

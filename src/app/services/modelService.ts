@@ -26,7 +26,7 @@ export interface CutFaceMeta {
   /** normale (spazio locale) rivolta verso la parte compagna */
   normal: [number, number, number];
 }
-import { transformMatrix, worldPlaneToLocal } from '../../model/planeMath';
+import { planeBasis, transformMatrix, worldPlaneToLocal, worldRegionToLocal } from '../../model/planeMath';
 import type { ExportData, ExportFormat, ExportRequestItem } from '../../model/exportOps';
 import type { PaintAction } from '../../model/paintOps';
 import { DEFAULT_FILAMENT_COLORS } from '../../engine/io/types';
@@ -541,14 +541,27 @@ export class ModelService {
    * nello spazio locale della geometria. Le parti sostituiscono il componente
    * (stessa trasformazione) e diventano nuovi componenti indipendenti.
    */
-  async planeCut(id: string, planes: { point: Vec3; normal: Vec3 }[], keep: 'both' | 'positive' | 'negative', splitDisconnected: boolean) {
+  async planeCut(
+    id: string,
+    planes: { point: Vec3; normal: Vec3; uAxis?: Vec3; region?: { width: number; height: number } | null }[],
+    keep: 'both' | 'positive' | 'negative',
+    splitDisconnected: boolean,
+  ) {
     const c = this.component(id);
     if (!c) return null;
     const local = planes.map((p) => worldPlaneToLocal(p.point, p.normal, c.transform));
+    // taglio limitato (1.3.0): zona rettangolare centrata sul punto del piano
+    const regions = planes.map((p) => {
+      if (!p.region) return null;
+      const { u, v } = planeBasis(p.normal, p.uAxis);
+      const hu = u.multiplyScalar(p.region.width / 2), hv = v.multiplyScalar(p.region.height / 2);
+      return worldRegionToLocal({ center: p.point, u: [hu.x, hu.y, hu.z], v: [hv.x, hv.y, hv.z] }, c.transform);
+    });
+    const limited = regions.some((r) => r);
     let created: string[] = [];
     const r = await this.runOperation(
-      `Taglio planare: ${c.name}`,
-      { type: 'planeCut', geometryId: c.geometryId, planes: local, keep, splitDisconnected },
+      `Taglio planare${limited ? ' limitato' : ''}: ${c.name}`,
+      { type: 'planeCut', geometryId: c.geometryId, planes: local, keep, splitDisconnected, ...(limited ? { regions } : {}) },
       (doc, geoms, data) => {
         const cutId = newId('cut');
         const parts: ComponentDoc[] = geoms.map((g, i) => ({

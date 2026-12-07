@@ -135,4 +135,58 @@ await T.step('prestazioni: taglio di un modello da 590k triangoli', async () => 
   return `${out.geometries.length} parti in ${((performance.now() - t0) / 1000).toFixed(1)} s (incluse le verifiche)`;
 });
 
+// ---- 1.3.0: taglio limitato a una zona del piano
+const region = (cx: number, cy: number, z: number, hw: number, hh: number) => ({ center: [cx, cy, z] as [number, number, number], u: [hw, 0, 0] as [number, number, number], v: [0, hh, 0] as [number, number, number] });
+const cutR = async (planes: { normal: [number, number, number]; offset: number }[], regions: (ReturnType<typeof region> | null)[], keep: 'both' | 'positive' | 'negative' = 'both', gid = hum.id) => {
+  const out = await runOperation({ type: 'planeCut', geometryId: gid, planes, keep, splitDisconnected: true, regions }, ctx);
+  return { out, data: out.data as unknown as PlaneCutData };
+};
+
+await T.step('taglio limitato (Z = 60, zona sul busto): l\'avambraccio alla stessa altezza resta intero → 2 parti', async () => {
+  const full = await cut([{ normal: [0, 0, 1], offset: 60 }]);
+  const { out, data } = await cutR([{ normal: [0, 0, 1], offset: 60 }], [region(0, 0, 60, 12, 12)]);
+  assert(data.ok && out.geometries.length === 2, `${out.geometries.length} parti; ${data.verdict.join(' | ')}`);
+  assert(near(out.geometries.reduce((s, g) => s + g.stats.volume, 0), V0, 1e-5), 'volume');
+  assert(data.limited?.[0].cut === 1 && data.limited[0].kept === 1, JSON.stringify(data.limited));
+  // la parte superiore contiene ora anche l'avambraccio: è più grande di quella del taglio completo
+  const up = Math.max(...out.geometries.map((g) => g.stats.bounds.max[2] - g.stats.bounds.min[2]));
+  assert(up > 0 && full.out.geometries.length === 3, 'taglio completo');
+  // facce di taglio: solo la sezione del busto, una per parte, normali opposte
+  const faces = data.cutFaces.map((f) => f.length);
+  assert(faces.every((n) => n === 1) && data.cutFaces[0][0].normal[2] * data.cutFaces[1][0].normal[2] < 0, JSON.stringify(faces));
+  for (const g of out.geometries) assert(g.stats.shellCount === 1, 'gusci ' + g.stats.shellCount);
+  return `${out.geometries.map((g) => g.stats.volume.toFixed(0)).join(' + ')} mm³ (completo: ${full.out.geometries.length} parti); ${data.verdict.at(-2)}`;
+});
+
+await T.step('taglio limitato con la zona solo sull\'avambraccio: si stacca solo l\'avambraccio', async () => {
+  const full = await cut([{ normal: [0, 0, 1], offset: 60 }]);
+  const fore = full.out.geometries.reduce((a, b) => (a.stats.volume < b.stats.volume ? a : b));
+  const b = fore.stats.bounds;
+  const cx = (b.min[0] + b.max[0]) / 2, cy = (b.min[1] + b.max[1]) / 2;
+  const { out, data } = await cutR([{ normal: [0, 0, 1], offset: 60 }], [region(cx, cy, 60, 6, 6)]);
+  assert(data.ok && out.geometries.length === 2, data.verdict.join(' | '));
+  assert(out.geometries.some((g) => near(g.stats.volume, fore.stats.volume, 1e-6)), 'volume avambraccio');
+  return `avambraccio ${fore.stats.volume.toFixed(0)} mm³ staccato`;
+});
+
+await T.step('taglio limitato: zona vuota → errore; mantieni lato + → solo la parte sopra', async () => {
+  let msg = '';
+  try {
+    await cutR([{ normal: [0, 0, 1], offset: 60 }], [region(200, 200, 60, 5, 5)]);
+  } catch (e) {
+    msg = (e as Error).message;
+  }
+  assert(/Nessuna sezione dentro la zona/.test(msg), msg);
+  const { out } = await cutR([{ normal: [0, 0, 1], offset: 60 }], [region(0, 0, 60, 12, 12)], 'positive');
+  assert(out.geometries.length === 1 && near(out.geometries[0].stats.bounds.min[2], 0, 50), 'lato +');
+  return msg;
+});
+
+await T.step('taglio limitato con due piani (uno limitato, uno completo)', async () => {
+  const { out, data } = await cutR([{ normal: [0, 0, 1], offset: 60 }, { normal: [0, 0, 1], offset: 20 }], [region(0, 0, 60, 12, 12), null]);
+  assert(data.ok && out.geometries.length >= 3, `${out.geometries.length}; ${data.verdict.join(' | ')}`);
+  assert(near(out.geometries.reduce((s, g) => s + g.stats.volume, 0), V0, 1e-5), 'volume');
+  return `${out.geometries.length} parti`;
+});
+
 T.finish('planecut-results.json');

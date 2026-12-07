@@ -1,5 +1,5 @@
 import { Euler, MathUtils, Matrix4, Quaternion, Vector3 } from 'three';
-import type { CutPlane } from '../engine/planeCut';
+import type { CutPlane, PlaneRegion } from '../engine/planeCut';
 import type { Vec3 } from '../engine/types';
 
 /** Trasformazione di componente (posizione, rotazione XYZ in gradi, scala). */
@@ -40,4 +40,30 @@ export function normalFromAngles(tiltDeg: number, azimuthDeg: number): Vec3 {
 export function anglesFromNormal(n: Vec3): { tilt: number; azimuth: number } {
   const v = new Vector3(...n).normalize();
   return { tilt: MathUtils.radToDeg(Math.acos(Math.max(-1, Math.min(1, v.z)))), azimuth: MathUtils.radToDeg(Math.atan2(v.y, v.x)) };
+}
+
+/**
+ * Zona di taglio limitato in coordinate MONDO (centro + semiassi) → spazio LOCALE
+ * della geometria (trasformazione inversa del componente; i semiassi come differenze
+ * di punti, quindi corretti anche con scala non uniforme).
+ */
+export function worldRegionToLocal(r: PlaneRegion, t: TransformLike): PlaneRegion {
+  const inv = transformMatrix(t).invert();
+  const c = new Vector3(...r.center).applyMatrix4(inv);
+  const end = (a: Vec3) => new Vector3(r.center[0] + a[0], r.center[1] + a[1], r.center[2] + a[2]).applyMatrix4(inv).sub(c);
+  const u = end(r.u), v = end(r.v);
+  return { center: [c.x, c.y, c.z], u: [u.x, u.y, u.z], v: [v.x, v.y, v.z] };
+}
+
+/**
+ * Base del piano: asse `u` (dato, proiettato sul piano; altrimenti X ruotato come la
+ * normale da Z), `v` = n × u. Serve alla zona del taglio limitato e al disegno del piano.
+ */
+export function planeBasis(normal: Vec3, uAxis?: Vec3): { u: Vector3; v: Vector3; n: Vector3 } {
+  const n = new Vector3(...normal).normalize();
+  let u = uAxis ? new Vector3(...uAxis) : new Vector3(1, 0, 0).applyQuaternion(new Quaternion().setFromUnitVectors(new Vector3(0, 0, 1), n));
+  u.addScaledVector(n, -u.dot(n));
+  if (u.lengthSq() < 1e-10) u = new Vector3(1, 0, 0).applyQuaternion(new Quaternion().setFromUnitVectors(new Vector3(0, 0, 1), n));
+  u.normalize();
+  return { u, v: new Vector3().crossVectors(n, u), n };
 }

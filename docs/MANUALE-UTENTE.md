@@ -125,10 +125,18 @@ Dopo ogni riparazione la tabella *Prima / Dopo* mostra cosa è cambiato. Ogni ri
    *Inclinazione (°)* e *Direzione (°)*. Il pulsante di inversione scambia lato + e lato −.
 3. Più piani: **+** aggiunge un piano, **−** rimuove quello attivo. *Serie di piani paralleli* crea
    *Numero* piani distanziati di *Passo (mm)* attorno al piano attivo (per affettare un modello alto).
-4. *Anteprima*: **Intero**, **Lato +**, **Lato −** per controllare cosa resterà da ogni parte; la sezione è evidenziata.
-5. *Taglio*: **Mantieni** entrambi i lati o solo uno; **separa le parti non connesse** crea un componente
+4. *Larghezza del taglio*: con **limita il taglio a una zona del piano** il piano diventa un rettangolo
+   (*Larghezza* e *Altezza* in mm, con cursori o valori) centrato sul punto del piano. Vengono tagliati
+   solo i contorni della sezione evidenziati in **rosso** (il centro del loro ingombro è dentro la zona);
+   quelli in **grigio** restano interi. Esempio: per staccare la testa di un personaggio senza tagliare la
+   spada che si trova alla stessa altezza, stringi la zona attorno al collo. Sposta la zona con il gizmo;
+   in **Ruota piano** la rotazione attorno alla freccia gialla gira il rettangolo. Se le parti restano
+   collegate altrove (es. la mano che tiene la spada tocca la testa) il taglio viene rifiutato: allarga la
+   zona o aggiungi un piano. Con la zona le parti non connesse sono sempre separate.
+5. *Anteprima*: **Intero**, **Lato +**, **Lato −** per controllare cosa resterà da ogni parte; la sezione è evidenziata.
+6. *Taglio*: **Mantieni** entrambi i lati o solo uno; **separa le parti non connesse** crea un componente
    per ogni pezzo staccato (es. due braccia tagliate dallo stesso piano).
-6. **Esegui taglio**. Il risultato è verificato: ogni parte è un solido chiuso e indipendente, e la faccia
+7. **Esegui taglio**. Il risultato è verificato: ogni parte è un solido chiuso e indipendente, e la faccia
    di taglio viene memorizzata per gli incastri.
 
 Se il piano non attraversa il modello o il modello non è chiuso, il taglio viene rifiutato con un messaggio.
