@@ -1,6 +1,6 @@
 import { unzipSync } from 'fflate';
 import { decodeTree, type PaintNode } from '../paint/paintCodec';
-import { refinePaintedMesh } from '../paint/refine';
+import { dominantState, refinePaintedMesh } from '../paint/refine';
 import { DEFAULT_FILAMENT_COLORS, type ImportedObject } from './types';
 
 /**
@@ -81,8 +81,13 @@ export function parse3MF(buffer: ArrayBuffer, fileName = 'model.3mf'): ImportedO
   return parse3MFWithColors(buffer, fileName).objects;
 }
 
-/** Come parse3MF, con l'elenco dei colori dei filamenti del file (null se il file non ha colori). */
-export function parse3MFWithColors(buffer: ArrayBuffer, fileName = 'model.3mf'): { objects: ImportedObject[]; filaments: string[] | null } {
+/**
+ * Come parse3MF, con l'elenco dei colori dei filamenti del file (null se il file non ha colori).
+ * `splitPartialPaint`: i triangoli dipinti solo in parte nello slicer vengono suddivisi in
+ * triangoli veri (confini dei colori fedeli, ma molti triangoli in più e minuscoli, che possono
+ * far fallire il taglio lungo la superficie). Predefinito: colore prevalente, geometria invariata.
+ */
+export function parse3MFWithColors(buffer: ArrayBuffer, fileName = 'model.3mf', opts: { splitPartialPaint?: boolean } = {}): { objects: ImportedObject[]; filaments: string[] | null } {
   let files: Record<string, Uint8Array>;
   try {
     files = unzipSync(new Uint8Array(buffer));
@@ -243,7 +248,7 @@ export function parse3MFWithColors(buffer: ArrayBuffer, fileName = 'model.3mf'):
   /** colore dichiarato (proprietà 3MF) dei triangoli dipinti con ciascun filamento, se il file non ha la tavolozza dello slicer */
   const stateColor = new Map<number, string>();
   let maxState = 0;
-  let splitTris = 0, collapsedTris = 0;
+  let splitTris = 0, collapsedTris = 0, partialTris = 0;
   items.forEach((item, idx) => {
     const tris: number[] = [];
     const states: number[] = [];
@@ -285,9 +290,12 @@ export function parse3MFWithColors(buffer: ArrayBuffer, fileName = 'model.3mf'):
         const tree = code ? decodeTree(code) : null;
         if (tree) {
           if ('state' in tree) st = tree.state || base;
-          else {
+          else if (opts.splitPartialPaint) {
             st = base ? withBase(tree, base) : tree;
             anySplit = true;
+          } else {
+            st = dominantState(base ? withBase(tree, base) : tree);
+            partialTris++;
           }
           if (typeof st === 'number' && st > 0 && m.props[t] && !stateColor.has(st)) {
             const [gk, gi] = m.props[t].split(':');
@@ -343,6 +351,7 @@ export function parse3MFWithColors(buffer: ArrayBuffer, fileName = 'model.3mf'):
   out[0].warnings.unshift(...warnings);
   if (unitScale !== 1) out[0].warnings.push(`Unità del file: convertite in millimetri (×${unitScale}).`);
   if (splitTris) out[0].warnings.push(`${splitTris} triangoli dipinti solo in parte nello slicer: suddivisi in triangoli più piccoli per conservare i confini dei colori.`);
+  if (partialTris) out[0].warnings.push(`${partialTris} triangoli dipinti solo in parte nello slicer: assegnato a ciascuno il colore prevalente (geometria invariata). Per confini più fedeli attiva "Suddividi i triangoli dipinti in parte" in Importazione e reimporta.`);
   if (collapsedTris) out[0].warnings.push(`${collapsedTris} triangoli con pittura troppo fine: assegnato il colore prevalente.`);
   // filamenti del file: tavolozza dello slicer, oppure i colori per triangolo della specifica 3MF
   let filaments: string[] | null = null;

@@ -4,7 +4,8 @@
 
 | Data | Versione | Modifica |
 |---|---|---|
-| 2026-12-05 | 1.2.0 (non rilasciata) | Colori per triangolo (`engine/paint/`, `model/paintOps.ts`, `paintTransfer.ts`), mesh condivise tra versioni (`meshId`), payload del worker con `mesh`/`paint`, formato IndexedDB con voci `mesh:<id>`, strumento Colora; incastri: `autoLayout`, parte compagna automatica; manuale (cap. 8, 9, 13). |
+| 2026-12-07 | 1.2.1 (non rilasciata) | Import 3MF: suddivisione dei triangoli dipinti in parte solo con `splitPartialPaint` (predefinito: colore prevalente, geometria invariata); opzione nel pannello Importazione; manuale cap. 9 e 13. |
+| 2026-12-05 | 1.2.0 | Colori per triangolo (`engine/paint/`, `model/paintOps.ts`, `paintTransfer.ts`), mesh condivise tra versioni (`meshId`), payload del worker con `mesh`/`paint`, formato IndexedDB con voci `mesh:<id>`, strumento Colora; incastri: `autoLayout`, parte compagna automatica; manuale (cap. 8, 9, 13). |
 | 2026-12-05 | 1.1.0 | Aggiornamenti da GitHub Releases (`server/github.mjs`), endpoint `/api/updates/remote*`, `release --publish`, `test-github-update-docker.sh`; INSTALL e manuale aggiornati. |
 | 2026-12-05 | 1.0.1 | Aggiunto `docs/MANUALE-UTENTE.md` (manuale d'uso), mostrato anche nell'app dalla guida in linea (`GuideDialog`). |
 | 2026-12-05 | 1.0.0 | Fasi 2–10: architettura a versioni di geometria e operazioni, protocollo worker aggiornato, struttura del codice, progetti (IndexedDB), backend e deploy su Ubuntu, tutti i comandi di test; aggiunti `INSTALL.md`, `PHASE-2…10-REPORT.md`, `CHANGELOG.md`; `GEOMETRY-ENGINE.md` aggiornato con le modifiche della Fase 5. |
@@ -110,7 +111,7 @@ non importa il motore per calcoli O(n): passa sempre dal worker.
 
 | Richiesta | Risposta |
 |---|---|
-| `import {buffer, fileName, unitScale, filaments}` | `imported {format, objects[], filaments, ms, memory}` (filamenti del progetto dopo l'unione) |
+| `import {buffer, fileName, unitScale, filaments, splitPartialPaint?}` | `imported {format, objects[], filaments, ms, memory}` (filamenti del progetto dopo l'unione) |
 | `fetch {geometryId, known?}` | `fetched {geometry}` (buffer per il viewer) |
 | `analyze {geometryId, selfIntersections}` | `analyzed {analysis}` |
 | `op {op, known?}` | `opDone {geometries[], data, ms, memory}` |
@@ -179,7 +180,10 @@ perché una sequenza di aggiornamenti riavvia il servizio più volte in pochi se
 
 ## Changelog dell'applicazione
 
-### 1.2.0 – non rilasciata
+### 1.2.1 – non rilasciata
+- Corretto: taglio lungo la superficie rifiutato sui 3MF colorati in Bambu Studio (triangoli minuscoli creati dalla suddivisione della pittura). Predefinito ora: colore prevalente per triangolo, geometria invariata; suddivisione facoltativa.
+
+### 1.2.0 – 2026-12-05
 - Strumento Colora: filamenti, riempimento fino agli spigoli, pennello, triangolo, gomma, filamento base.
 - Importazione/esportazione dei colori per gli slicer (Bambu Studio, OrcaSlicer, PrusaSlicer; 3MF e OBJ), verificata con la CLI di Bambu Studio (slicing a 2 filamenti).
 - Colori conservati da tagli, scala, riparazioni, incastri, cronologia e progetti; mesh condivise tra versioni dipinte.

@@ -15,6 +15,12 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+### Corretto
+- Taglio lungo la superficie rifiutato ("la superficie di taglio esce dal modello") sui 3MF colorati in Bambu Studio: all'importazione i triangoli dipinti solo in parte venivano suddivisi in moltissimi triangoli minuscoli. Ora, di predefinito, ogni triangolo prende il colore prevalente e la geometria resta quella del file (come nella 1.1.0).
+
+### Aggiunto
+- Opzione *3MF degli slicer: suddividi i triangoli dipinti in parte* (pannello Strumenti → Importazione) per chi vuole i confini dei colori più fedeli.
+
 ## [1.2.0] – 2026-12-05
 
 ### Aggiunto

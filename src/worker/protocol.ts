@@ -13,7 +13,7 @@ import type { OperationRequest, OperationResultData } from '../model/operations'
  * il thread principale riceve copie dei buffer di visualizzazione e metadati.
  */
 export type WorkerRequest =
-  | { type: 'import'; id: number; buffer: ArrayBuffer; fileName: string; unitScale: number; filaments: string[] }
+  | { type: 'import'; id: number; buffer: ArrayBuffer; fileName: string; unitScale: number; filaments: string[]; splitPartialPaint?: boolean }
   | { type: 'fetch'; id: number; geometryId: string; known?: string[] }
   | { type: 'analyze'; id: number; geometryId: string; selfIntersections: boolean }
   | { type: 'op'; id: number; op: OperationRequest; known?: string[] }

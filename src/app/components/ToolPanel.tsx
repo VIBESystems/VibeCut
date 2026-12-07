@@ -10,6 +10,7 @@ export function ToolPanel() {
   const showGrid = useScene((s) => s.showGrid);
   const showBounds = useScene((s) => s.showBounds);
   const importUnit = useScene((s) => s.importUnit);
+  const splitPaint = useScene((s) => s.importSplitPaint);
   const tool = getTool(active);
   // contesto stabile: gli strumenti lo usano come dipendenza degli effetti (pulizia allo smontaggio)
   const ctx = useMemo(() => (svc ? { viewer: svc.viewer, models: svc.models } : null), [svc]);
@@ -64,6 +65,10 @@ export function ToolPanel() {
           </select>
         </label>
         <p className="hint">Le coordinate vengono convertite in mm all'importazione. I file 3MF dichiarano la propria unità.</p>
+        <label className="check small" title="Confini dei colori fedeli, ma molti triangoli in più e minuscoli: il taglio lungo la superficie può fallire">
+          <input type="checkbox" checked={splitPaint} onChange={(e) => sceneStore.setImportSplitPaint(e.target.checked)} /> 3MF degli slicer: suddividi i triangoli dipinti in parte
+        </label>
+        <p className="hint">Disattivato (consigliato): ogni triangolo dipinto solo in parte prende il colore prevalente e la geometria resta quella del file.</p>
       </section>
 
       <section className="panel-section">

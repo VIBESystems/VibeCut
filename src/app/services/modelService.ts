@@ -161,7 +161,7 @@ export class ModelService {
       this.store.updateOperation(op, 'Lettura del file');
       const buffer = await file.arrayBuffer();
       const before = this.store.getState().doc.filaments ?? [];
-      const res = await this.worker.import(buffer, file.name, this.store.getState().importUnit, (s) => this.store.updateOperation(op, s), before.map((f) => f.color));
+      const res = await this.worker.import(buffer, file.name, this.store.getState().importUnit, (s) => this.store.updateOperation(op, s), before.map((f) => f.color), this.store.getState().importSplitPaint);
       this.store.setMemory(res.memory);
       // filamenti del file uniti a quelli del progetto (nomi esistenti conservati)
       const filaments: Filament[] | null = res.filaments ? res.filaments.map((color, i) => (before[i] && before[i].color === color ? before[i] : { color, name: `Filamento ${i + 1}` })) : null;

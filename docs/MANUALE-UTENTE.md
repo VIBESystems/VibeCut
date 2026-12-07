@@ -223,8 +223,14 @@ risultano a scalini.
 
 ### Colori dagli slicer
 All'importazione di un 3MF vengono letti: la **pittura multicolore** di Bambu Studio / OrcaSlicer e di
-PrusaSlicer (anche i triangoli dipinti solo in parte, che diventano triangoli più piccoli), l'**estrusore per
-oggetto e per parte**, i **colori dei filamenti** del progetto e i colori per triangolo della specifica 3MF.
+PrusaSlicer, l'**estrusore per oggetto e per parte**, i **colori dei filamenti** del progetto e i colori per
+triangolo della specifica 3MF.
+
+Negli slicer si può dipingere anche solo una parte di un triangolo. Di predefinito VibeCut dà a quel
+triangolo il **colore prevalente** e la geometria resta quella del file. Con *3MF degli slicer: suddividi i
+triangoli dipinti in parte* (pannello Strumenti → Importazione, prima di importare) i triangoli vengono
+invece divisi per seguire i confini con precisione: il modello può avere molti più triangoli, anche
+minuscoli, e il **taglio lungo la superficie può essere rifiutato**. Usa l'opzione solo se ti serve.
 I filamenti del file si aggiungono a quelli del progetto: stesso colore = stesso filamento.
 
 ### Verso lo slicer
@@ -306,6 +312,7 @@ I progetti salvati nel browser non sono toccati dagli aggiornamenti.
 | Incastro rifiutato | riduci diametro/altezza, aumenta la distanza dai bordi o riduci il numero |
 | I perni non sono disposti come vorrei | *Allineamento*: orizzontale (affiancati) o verticale (uno sopra l'altro); oppure *Aggiungi con clic* |
 | Il riempimento colora troppo | la superficie è liscia senza spigoli: riduci l'angolo, usa *Solo facce simili* o delimita la zona col pennello |
+| Taglio lungo la superficie rifiutato su un 3MF colorato in uno slicer | reimporta il file con *suddividi i triangoli dipinti in parte* **disattivato** (predefinito) |
 | Nello slicer manca un colore | configura nello slicer almeno tanti filamenti quanti ne usa il modello |
 | L'esportazione è bloccata | un componente non è chiuso: riparalo, oppure scegli "esporta comunque, con avviso" |
 | Lo slicer dice che l'oggetto è fuori dal piatto o sotto il piano | esporta con **appoggia sul piano** e centra sul piatto della tua stampante |

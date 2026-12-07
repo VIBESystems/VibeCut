@@ -111,6 +111,8 @@ export interface SceneState {
   showGrid: boolean;
   showBounds: boolean;
   importUnit: number;
+  /** 3MF degli slicer: suddividere i triangoli dipinti solo in parte (predefinito no) */
+  importSplitPaint: boolean;
   panels: { tools: boolean; components: boolean };
   operations: Operation[];
   notices: Notice[];
@@ -137,6 +139,7 @@ const initial: SceneState = {
   showGrid: true,
   showBounds: true,
   importUnit: 1,
+  importSplitPaint: false,
   panels: { tools: true, components: true },
   operations: [],
   notices: [],
@@ -260,6 +263,9 @@ export class SceneStore {
   }
   setImportUnit(importUnit: number) {
     this.set({ importUnit });
+  }
+  setImportSplitPaint(importSplitPaint: boolean) {
+    this.set({ importSplitPaint });
   }
   toggle(key: 'showAxes' | 'showGrid' | 'showBounds') {
     this.set({ [key]: !this.state[key] } as Partial<SceneState>);

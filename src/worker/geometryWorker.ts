@@ -52,7 +52,7 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
     switch (req.type) {
       case 'import': {
         progress(`Lettura di ${req.fileName}`);
-        const { format, objects, filaments } = importModelFile(req.buffer, req.fileName);
+        const { format, objects, filaments } = importModelFile(req.buffer, req.fileName, { splitPartialPaint: req.splitPartialPaint });
         // filamenti del file → filamenti del progetto (stesso colore = stesso filamento)
         let docFilaments: string[] | null = null;
         if (filaments?.length) {

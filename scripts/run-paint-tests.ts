@@ -27,6 +27,11 @@ import { GeometryStore, type GeometryRecord } from '../src/model/geometryStore';
 import { ingestObject } from '../src/model/ingest';
 import { runOperation } from '../src/model/operations';
 import '../src/model/registerAllOperations';
+import { BufferAttribute, BufferGeometry } from 'three';
+import { MeshBVH } from 'three-mesh-bvh';
+import { densifyPath } from '../src/path/pathOps';
+import { createSurfaceQuery } from '../src/path/surfaceQuery';
+import { TEST_CASES } from '../src/testing/testCases';
 import { assert, cube, loadModel, ROOT, Suite } from './lib/harness';
 
 const T = new Suite('1.2.0 – colori per triangolo (pittura per gli slicer)');
@@ -159,7 +164,7 @@ await T.step('3MF PrusaSlicer: slic3rpe:mmu_segmentation, colori degli estrusori
   return `filamenti ${r.filaments!.join(' ')} · oggetto filamento ${o.filament} · ${JSON.stringify(by)}`;
 });
 
-await T.step('3MF Bambu: estrusore per parte (model_settings.config) e triangolo dipinto in parte', () => {
+await T.step('3MF Bambu: estrusore per parte (model_settings.config) e triangolo dipinto in parte, con suddivisione attiva', () => {
   const c = cube(10);
   let v = '', t = '';
   for (let i = 0; i < c.positions.length; i += 3) v += `<vertex x="${c.positions[i]}" y="${c.positions[i + 1]}" z="${c.positions[i + 2]}"/>`;
@@ -167,7 +172,7 @@ await T.step('3MF Bambu: estrusore per parte (model_settings.config) e triangolo
   const mesh = (id: number) => `<object id="${id}" type="model"><mesh><vertices>${v}</vertices><triangles>${t}</triangles></mesh></object>`;
   const xml = `<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources>${mesh(1)}${mesh(2)}<object id="3" type="model"><components><component objectid="1"/><component objectid="2" transform="1 0 0 0 1 0 0 0 1 20 0 0"/></components></object></resources><build><item objectid="3"/></build></model>`;
   const ms = `<?xml version="1.0" encoding="UTF-8"?><config><object id="3"><metadata key="name" value="Due parti"/><metadata key="extruder" value="1"/><part id="1" subtype="normal_part"><metadata key="extruder" value="0"/></part><part id="2" subtype="normal_part"><metadata key="extruder" value="3"/></part></object></config>`;
-  const r = importModelFile(pkg(xml, { 'Metadata/model_settings.config': ms, 'Metadata/project_settings.config': JSON.stringify({ filament_colour: ['#111111', '#222222', '#333333'] }) }), 'parti.3mf');
+  const r = importModelFile(pkg(xml, { 'Metadata/model_settings.config': ms, 'Metadata/project_settings.config': JSON.stringify({ filament_colour: ['#111111', '#222222', '#333333'] }) }), 'parti.3mf', { splitPartialPaint: true });
   const o = r.objects[0];
   assert(o.name === 'Due parti' && o.filament === 1, `${o.name} ${o.filament}`);
   const ing = ingestObject(o);
@@ -177,6 +182,31 @@ await T.step('3MF Bambu: estrusore per parte (model_settings.config) e triangolo
   // parte 2: tutto il resto (anche la metà non dipinta) col filamento 3 della parte
   assert(cnt[3] === 13 && cnt[2] === 2 && cnt[0] === 13 && topo.closed && topo.nonManifoldEdges === 0, `${JSON.stringify(cnt)} ${JSON.stringify(topo)}`);
   return `${JSON.stringify(cnt)} · parte con triangolo diviso chiusa e manifold · avvisi: ${o.warnings.join(' ')}`;
+});
+
+await T.step('3MF Bambu dipinto in modo fitto (predefinito): colore prevalente, geometria invariata, taglio lungo la superficie riuscito', async () => {
+  const m = loadModel('humanoid-standard.stl');
+  const nT = m.indices.length / 3;
+  let seed = 3;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+  const gen = (d: number): PaintNode => (d >= 4 || rnd() < 0.3 ? { state: rnd() < 0.5 ? 1 : 2 } : { split: 3, special: 0, children: [0, 1, 2, 3].map(() => gen(d + 1)) });
+  const v: string[] = [], t: string[] = [];
+  for (let i = 0; i < m.positions.length; i += 3) v.push(`<vertex x="${m.positions[i]}" y="${m.positions[i + 1]}" z="${m.positions[i + 2]}"/>`);
+  for (let i = 0; i < nT; i++) t.push(`<triangle v1="${m.indices[3 * i]}" v2="${m.indices[3 * i + 1]}" v3="${m.indices[3 * i + 2]}" paint_color="${encodeTree(rnd() < 0.3 ? gen(0) : { state: 1 })}"/>`);
+  const xml = `<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources><object id="1" type="model"><mesh><vertices>${v.join('')}</vertices><triangles>${t.join('')}</triangles></mesh></object></resources><build><item objectid="1"/></build></model>`;
+  const r = importModelFile(pkg(xml), 'fitto.3mf');
+  const ing = ingestObject(r.objects[0]);
+  store.add(ing.record);
+  const cnt = colorCounts(ing.record.faceColors, nT);
+  assert(ing.record.mesh.indices.length / 3 === nT && cnt[1] + cnt[2] === nT && r.objects[0].warnings.some((w) => /colore prevalente/.test(w)), `${ing.record.mesh.indices.length / 3} triangoli ${JSON.stringify(cnt)}`);
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(ing.record.mesh.positions as Float32Array, 3));
+  g.setIndex(new BufferAttribute(ing.record.mesh.indices, 1));
+  const qq = createSurfaceQuery(g, MeshBVH.deserialize({ version: 1, roots: ing.record.bvhRoots, index: ing.record.mesh.indices, indirectBuffer: null } as never, g, { setIndex: false }));
+  const t1 = TEST_CASES.find((x) => x.id === 'T1-spalla')!;
+  const cut = await runOperation({ type: 'surfaceCut', geometryId: ing.record.id, path: densifyPath(t1.buildControlPoints(qq), true, qq), checkSelfIntersections: true }, ctx);
+  assert(cut.geometries.length === 2 && cut.geometries.every((x) => x.faceColors), 'taglio');
+  return `${nT} triangoli (invariati), filamenti ${JSON.stringify(cnt)} · taglio alla spalla riuscito, colori conservati nelle 2 parti`;
 });
 
 await T.step('3MF standard: colori per triangolo (colorgroup) → filamenti', () => {

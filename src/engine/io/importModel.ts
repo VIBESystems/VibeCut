@@ -27,7 +27,7 @@ export function detectFormat(buffer: ArrayBuffer, fileName: string): ModelFormat
  * Importa un file in uno o più oggetti (triangle soup in mm). `filaments`: colori dei
  * filamenti a cui si riferiscono `faceColors`/`filament` degli oggetti (solo 3MF con colori).
  */
-export function importModelFile(buffer: ArrayBuffer, fileName: string): { format: ModelFormat; objects: ImportedObject[]; filaments?: string[] | null } {
+export function importModelFile(buffer: ArrayBuffer, fileName: string, opts: { splitPartialPaint?: boolean } = {}): { format: ModelFormat; objects: ImportedObject[]; filaments?: string[] | null } {
   const format = detectFormat(buffer, fileName);
   const baseName = fileName.replace(/\.[^.]+$/, '');
   switch (format) {
@@ -36,6 +36,6 @@ export function importModelFile(buffer: ArrayBuffer, fileName: string): { format
     case 'obj':
       return { format, objects: parseOBJ(buffer, fileName) };
     case '3mf':
-      return { format, ...parse3MFWithColors(buffer, fileName) };
+      return { format, ...parse3MFWithColors(buffer, fileName, opts) };
   }
 }

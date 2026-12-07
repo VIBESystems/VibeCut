@@ -46,8 +46,8 @@ export class GeometryWorkerClient {
   }
 
   /** Importa un file (il buffer viene trasferito). `unitScale` vale per STL/OBJ (il 3MF dichiara la propria unità). */
-  import(buffer: ArrayBuffer, fileName: string, unitScale = 1, onProgress?: (s: string) => void, filaments: string[] = []) {
-    return this.call<R<'imported'>>({ type: 'import', buffer, fileName, unitScale, filaments }, [buffer], onProgress);
+  import(buffer: ArrayBuffer, fileName: string, unitScale = 1, onProgress?: (s: string) => void, filaments: string[] = [], splitPartialPaint = false) {
+    return this.call<R<'imported'>>({ type: 'import', buffer, fileName, unitScale, filaments, splitPartialPaint }, [buffer], onProgress);
   }
   /** `known`: mesh già presenti nel thread principale (non vengono ritrasmesse) */
   fetch(geometryId: string, known?: string[]) {
