@@ -15,6 +15,12 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+### Corretto
+- Incastri: il posizionamento automatico proponeva posizioni in cui la sede o la radice del perno uscivano dal pezzo (facce curve del taglio lungo la superficie, parti sottili), poi rifiutate con "la sede esce dalla parte B". Ora ogni posizione viene verificata in profondità (sede e radice dentro il pezzo, con 0,3 mm di margine) e quelle che escono vengono scartate.
+
+### Aggiunto
+- Nell'elenco degli incastri, avviso accanto alle posizioni in cui la sede esce dal pezzo (anche per quelle aggiunte con clic).
+
 ## [1.2.1] – 2026-12-07
 
 ### Corretto

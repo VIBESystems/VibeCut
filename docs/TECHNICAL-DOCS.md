@@ -4,7 +4,8 @@
 
 | Data | Versione | Modifica |
 |---|---|---|
-| 2026-12-07 | 1.2.1 (non rilasciata) | Import 3MF: suddivisione dei triangoli dipinti in parte solo con `splitPartialPaint` (predefinito: colore prevalente, geometria invariata); opzione nel pannello Importazione; manuale cap. 9 e 13. |
+| 2026-12-07 | 1.2.2 (non rilasciata) | Incastri: verifica d'ingombro rapida (`app/tools/connectorFit.ts`, parità dei raggi sui BVH di A e B) usata da `autoLayout({ fits })` e per segnalare le posizioni manuali; manuale cap. 8 e 13. |
+| 2026-12-07 | 1.2.1 | Import 3MF: suddivisione dei triangoli dipinti in parte solo con `splitPartialPaint` (predefinito: colore prevalente, geometria invariata); opzione nel pannello Importazione; manuale cap. 9 e 13. |
 | 2026-12-05 | 1.2.0 | Colori per triangolo (`engine/paint/`, `model/paintOps.ts`, `paintTransfer.ts`), mesh condivise tra versioni (`meshId`), payload del worker con `mesh`/`paint`, formato IndexedDB con voci `mesh:<id>`, strumento Colora; incastri: `autoLayout`, parte compagna automatica; manuale (cap. 8, 9, 13). |
 | 2026-12-05 | 1.1.0 | Aggiornamenti da GitHub Releases (`server/github.mjs`), endpoint `/api/updates/remote*`, `release --publish`, `test-github-update-docker.sh`; INSTALL e manuale aggiornati. |
 | 2026-12-05 | 1.0.1 | Aggiunto `docs/MANUALE-UTENTE.md` (manuale d'uso), mostrato anche nell'app dalla guida in linea (`GuideDialog`). |
@@ -180,7 +181,10 @@ perché una sequenza di aggiornamenti riavvia il servizio più volte in pochi se
 
 ## Changelog dell'applicazione
 
-### 1.2.1 – non rilasciata
+### 1.2.2 – non rilasciata
+- Corretto: il posizionamento automatico degli incastri proponeva posizioni con la sede fuori dal pezzo (facce curve, parti sottili); ora ogni posizione è verificata in profondità prima di proporla.
+
+### 1.2.1 – 2026-12-07
 - Corretto: taglio lungo la superficie rifiutato sui 3MF colorati in Bambu Studio (triangoli minuscoli creati dalla suddivisione della pittura). Predefinito ora: colore prevalente per triangolo, geometria invariata; suddivisione facoltativa.
 
 ### 1.2.0 – 2026-12-05

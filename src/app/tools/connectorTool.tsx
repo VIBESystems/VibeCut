@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { BoxGeometry, CylinderGeometry, Euler, Group, Mesh, MeshStandardMaterial, Quaternion, Vector3, type BufferGeometry, type MeshBasicMaterial } from 'three';
 import { connectorFrame, footprintRadius, validateParams, type ConnectorParams, type ConnectorPlacement } from '../../engine/connectors';
 import { autoLayout, clearanceAt } from '../../engine/connectorPlacement';
+import { makeFitTest } from './connectorFit';
 import type { Vec3 } from '../../engine/types';
 import type { ConnectorData } from '../../model/connectorOps';
 import { normalFromAngles } from '../../model/planeMath';
@@ -135,11 +136,23 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
   const editing = existing && existing.partner === B?.id;
   const errors = validateParams(params);
 
+  /** verifica d'ingombro con i BVH delle due parti (null se non disponibili) */
+  const fitTestFor = () => {
+    const oa = A ? ctx.viewer.getComponentObjects(A.id) : null, ob = B ? ctx.viewer.getComponentObjects(B.id) : null;
+    return oa && ob && !errors.length ? makeFitTest(oa.bvh, ob.bvh, params) : null;
+  };
+  // incastri che (secondo la verifica rapida) escono dal pezzo
+  const outside = useMemo(() => {
+    const f = fitTestFor();
+    return f ? placements.map((pl) => !f(pl.point, pl.axis)) : placements.map(() => false);
+  }, [placements, params, A?.geometryId, B?.geometryId]); // eslint-disable-line react-hooks/exhaustive-deps
   // posizionamento automatico quando cambiano faccia o parametri d'ingombro
   const place = () => {
     if (!face || !axis) return;
     const fr = footprintRadius(params);
+    const fitTest = fitTestFor();
     const r = autoLayout(face, axis, {
+      fits: fitTest ? (p) => fitTest(p, axis) : undefined,
       count: autoCount ? 'auto' : count,
       direction: layoutDirection(layout, face.normal, A!.transform.rotation),
       minClearance: edge + fr,
@@ -219,6 +232,8 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
         else {
           if (clr < edge + footprintRadius(params)) setMsg(`Attenzione: incastro a ${fmt(clr)} mm dal bordo (richiesti ${fmt(edge + footprintRadius(params))}). La verifica lo rifiuterà se la sede esce dalla parte.`);
           else setMsg(null);
+          const f = fitTestFor();
+          if (f && !f(p, axis)) setMsg('In questo punto la sede o la radice del perno escono dal pezzo (parete sottile o superficie curva): scegli un punto più interno o riduci altezza/diametro.');
           setPlacements((ps) => [...ps, { point: p, axis }]);
         }
         return true;
@@ -378,6 +393,7 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
         <div key={i} className="saved-path">
           <span>
             #{i + 1} · {pl.point.map((v) => fmt(v, 1)).join(', ')} · bordo {fmt(face ? clearanceAt(face, pl.axis, pl.point) : 0)} mm
+            {outside[i] && <span className="warn"> · la sede esce dal pezzo: spostalo o riduci le dimensioni</span>}
           </span>
           <button className="btn" onClick={() => setPlacements((ps) => ps.filter((_, j) => j !== i))}>
             Rimuovi

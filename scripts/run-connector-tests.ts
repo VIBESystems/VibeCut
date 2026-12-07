@@ -7,6 +7,7 @@ import { MeshBVH } from 'three-mesh-bvh';
 import type { ConnectorParams } from '../src/engine/connectors';
 import { footprintRadius } from '../src/engine/connectors';
 import { autoLayout, autoPlace, clearanceAt } from '../src/engine/connectorPlacement';
+import { makeFitTest } from '../src/app/tools/connectorFit';
 import { initManifold } from '../src/engine/manifoldAdapter';
 import type { IndexedMesh, Vec3 } from '../src/engine/types';
 import type { ConnectorData } from '../src/model/connectorOps';
@@ -78,6 +79,33 @@ await T.step('maschio/femmina cilindrici sulla spalla: A ∪ perni, B − sedi, 
   assert(r.data.volumes.aAfter > r.data.volumes.aBefore && r.data.volumes.bAfter < r.data.volumes.bBefore, 'volumi');
   assert(r.data.analyses.every((d) => d.topology.closed && d.manifold.ok), 'parti non valide');
   return `A +${(r.data.volumes.aAfter - r.data.volumes.aBefore).toFixed(2)} mm³, B −${(r.data.volumes.bBefore - r.data.volumes.bAfter).toFixed(2)} mm³, compenetrazione ${ov.toExponential(1)} mm³`;
+});
+
+await T.step('1.2.2 – posizionamento automatico con verifica d\'ingombro: sedi e radici dentro il pezzo (perni lunghi sulla spalla)', async () => {
+  const rec = (r: GeometryRecord) => {
+    const gg = new BufferGeometry();
+    gg.setAttribute('position', new BufferAttribute(r.mesh.positions as Float32Array, 3));
+    gg.setIndex(new BufferAttribute(r.mesh.indices, 1));
+    return MeshBVH.deserialize({ version: 1, roots: r.bvhRoots, index: r.mesh.indices, indirectBuffer: null } as never, gg, { setIndex: false });
+  };
+  const out: string[] = [];
+  for (const [d, h, b] of [[2.5, 8, 6], [3, 9, 6]]) {
+    const pp: ConnectorParams = { ...base, diameter: d, height: h, baseDepth: b };
+    const f = makeFitTest(rec(body), rec(arm), pp);
+    const o = { count: 3 as const, minClearance: 1 + footprintRadius(pp), minSpacing: 2 * footprintRadius(pp) + 0.4 };
+    let t = performance.now();
+    const plain = autoLayout(armFace, axisAB, o);
+    const msPlain = performance.now() - t;
+    t = performance.now();
+    const checked = autoLayout(armFace, axisAB, { ...o, fits: (p) => f(p, axisAB) });
+    const msChecked = performance.now() - t;
+    const r1 = await conn(body, arm, plain.points.map((p) => ({ point: p, axis: axisAB })), pp);
+    assert(checked.points.length > 0, checked.warnings.join(' '));
+    const r2 = await conn(body, arm, checked.points.map((p) => ({ point: p, axis: axisAB })), pp);
+    assert(r2.ok, r2.ok ? '' : r2.message);
+    out.push(`Ø${d}×${h + b} mm: senza verifica ${r1.ok ? 'accettati' : 'rifiutati'}, con verifica ${checked.points.length} accettati (${msPlain.toFixed(0)} → ${msChecked.toFixed(0)} ms)`);
+  }
+  return out.join(' · ');
 });
 
 // --- blocco tagliato con un piano: faccia planare ampia, per forme e parametri

@@ -201,6 +201,8 @@ export interface LayoutOptions {
   minClearance: number;
   minSpacing: number;
   partnerFace?: FaceMesh;
+  /** verifica facoltativa che l'incastro nel punto stia dentro il pezzo (sede e radice non escono) */
+  fits?: (p: Vec3) => boolean;
 }
 
 export interface LayoutResult extends PlacementResult {
@@ -270,8 +272,25 @@ export function autoLayout(face: FaceMesh, axis: Vec3, o: LayoutOptions): Layout
   dx /= l;
   dy /= l;
   const dir3: Vec3 = [dx * f.e1[0] + dy * f.e2[0], dx * f.e1[1] + dy * f.e2[1], dx * f.e1[2] + dy * f.e2[2]];
-  // linea passante per il punto più lontano dal bordo
-  const center = cand.reduce((a, b) => (b.clr > a.clr ? b : a));
+  // verifica di ingombro in profondità (con cache): i punti in cui sede o radice escono dal pezzo vengono scartati
+  const fitCache = new Map<(typeof cand)[number], boolean>();
+  let tested = 0;
+  const fits = (c: (typeof cand)[number]) => {
+    if (!o.fits) return true;
+    let r = fitCache.get(c);
+    if (r === undefined) {
+      tested++;
+      fitCache.set(c, (r = o.fits(c.p)));
+    }
+    return r;
+  };
+  // linea passante per il punto più lontano dal bordo (in cui l'incastro sta dentro il pezzo)
+  const byClr = [...cand].sort((a, b) => b.clr - a.clr);
+  const center = byClr.slice(0, 400).find(fits) ?? null;
+  if (!center) {
+    warnings.push('In nessun punto della faccia la sede e la radice del perno restano dentro il pezzo: la parte è troppo sottile per questo incastro. Riduci altezza, radice o diametro.');
+    return { points: [], clearance: [], warnings, count: 0, direction: fallbackDir, usableLength: 0 };
+  }
   const along = (c: { x: number; y: number }) => (c.x - center.x) * dx + (c.y - center.y) * dy;
   const across = (c: { x: number; y: number }) => Math.abs(-(c.x - center.x) * dy + (c.y - center.y) * dx);
   let band = cand.filter((c) => across(c) <= step * 1.5);
@@ -294,15 +313,15 @@ export function autoLayout(face: FaceMesh, axis: Vec3, o: LayoutOptions): Layout
   else {
     for (let k = 0; k < n; k++) {
       const target = tmin + (L * (k + 0.5)) / n;
-      let best: (typeof cand)[number] | null = null, bd = Infinity;
-      for (const c of band) {
-        if (chosen.some((q) => Math.hypot(c.x - q.x, c.y - q.y) < o.minSpacing)) continue;
-        const d = Math.abs(along(c) - target) + across(c);
-        if (d < bd) [best, bd] = [c, d];
-      }
+      const order = band
+        .filter((c) => !chosen.some((q) => Math.hypot(c.x - q.x, c.y - q.y) < o.minSpacing))
+        .map((c) => ({ c, d: Math.abs(along(c) - target) + across(c) }))
+        .sort((a, b) => a.d - b.d);
+      const best = order.slice(0, 300).find((x) => fits(x.c))?.c;
       if (best) chosen.push(best);
     }
-    if (chosen.length < n) warnings.push(`Spazio sufficiente solo per ${chosen.length} incastri su ${n} con le distanze richieste.`);
+    if (chosen.length < n) warnings.push(`Spazio sufficiente solo per ${chosen.length} incastri su ${n} con le distanze richieste${o.fits ? ' (scartati i punti in cui la sede uscirebbe dal pezzo)' : ''}.`);
   }
+  void tested;
   return { points: chosen.map((c) => c.p), clearance: chosen.map((c) => c.clr), warnings, count: chosen.length, direction: dir3, usableLength: L };
 }

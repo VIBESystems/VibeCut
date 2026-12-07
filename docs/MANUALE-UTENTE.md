@@ -179,8 +179,11 @@ Aggiunge perni e sedi sulle facce di taglio per riassemblare le parti stampate.
    - **Numero**: *auto* (1–3 in base alla lunghezza della faccia) oppure un numero a scelta;
    - **Allineamento**: *lungo il lato più lungo della faccia* (predefinito), *orizzontale (affiancati)* o
      *verticale (uno sopra l'altro)*, riferiti alla scena (Z in alto);
-   - *Distanza dai bordi*; **Posiziona automaticamente** ricalcola la proposta;
-   - **Aggiungi con clic** (B viene nascosta: clicca sulla faccia tagliata di A);
+   - *Distanza dai bordi*; **Posiziona automaticamente** ricalcola la proposta, scartando i punti in cui la
+     sede o la radice del perno uscirebbero dal pezzo (parti sottili, facce curve). Se nessun punto va bene,
+     un avviso chiede di ridurre altezza, radice o diametro;
+   - **Aggiungi con clic** (B viene nascosta: clicca sulla faccia tagliata di A). Nell'elenco, *la sede esce
+     dal pezzo* segnala le posizioni che verrebbero rifiutate;
    - Asse: normale della faccia di taglio o personalizzato. Ogni posizione si può rimuovere; **Svuota** le toglie tutte.
 6. *Anteprima* e **Vista esplosa** per controllare; poi **Crea incastri**.
 
@@ -309,7 +312,7 @@ I progetti salvati nel browser non sono toccati dagli aggiornamenti.
 | "Il modello non è un solido chiuso e manifold" | *Analisi e riparazione* → Riparazione automatica; se non basta, Ricostruzione volumetrica |
 | Il taglio lungo la superficie viene rifiutato | il percorso non circonda tutta la zona, si incrocia o è troppo frastagliato: chiudilo bene, usa *Leviga* |
 | "Le due parti non condividono una faccia di taglio" | per gli incastri seleziona due parti ottenute dallo stesso taglio |
-| Incastro rifiutato | riduci diametro/altezza, aumenta la distanza dai bordi o riduci il numero |
+| Incastro rifiutato ("la sede esce dalla parte") | usa **Posiziona automaticamente** (scarta i punti che escono), oppure riduci altezza, radice o diametro |
 | I perni non sono disposti come vorrei | *Allineamento*: orizzontale (affiancati) o verticale (uno sopra l'altro); oppure *Aggiungi con clic* |
 | Il riempimento colora troppo | la superficie è liscia senza spigoli: riduci l'angolo, usa *Solo facce simili* o delimita la zona col pennello |
 | Taglio lungo la superficie rifiutato su un 3MF colorato in uno slicer | reimporta il file con *suddividi i triangoli dipinti in parte* **disattivato** (predefinito) |
