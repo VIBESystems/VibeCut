@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BoxGeometry, CylinderGeometry, Euler, Group, Mesh, MeshStandardMaterial, Quaternion, Vector3, type BufferGeometry, type MeshBasicMaterial } from 'three';
-import { connectorFrame, footprintRadius, validateParams, type ConnectorParams, type ConnectorPlacement } from '../../engine/connectors';
+import { BufferGeometry, CanvasTexture, Euler, Float32BufferAttribute, Group, Line, LineBasicMaterial, Matrix4, Mesh, MeshStandardMaterial, Quaternion, Sprite, SpriteMaterial, Vector2, Vector3 } from 'three';
+import { connectorFrame, footprintRadius, taperScale, validateParams, type ConnectorParams, type ConnectorPlacement } from '../../engine/connectors';
 import { autoLayout, clearanceAt } from '../../engine/connectorPlacement';
 import { makeFitTest } from './connectorFit';
 import type { Vec3 } from '../../engine/types';
@@ -13,7 +13,7 @@ import type { ConnectorMeta, CutFaceMeta } from '../services/modelService';
 import { useScene, type ComponentDoc } from '../store/sceneStore';
 import { registerTool, type ToolContext } from './registry';
 
-const DEFAULTS: ConnectorParams = { shape: 'cylinder', mode: 'malefemale', diameter: 3, tipDiameter: 2, width: 3, depth: 2, sides: 6, height: 4, baseDepth: 3, tolerance: 0.15, depthTolerance: 0.3, chamfer: 0.3, rotation: 0 };
+const DEFAULTS: ConnectorParams = { shape: 'cylinder', mode: 'malefemale', diameter: 3, tipDiameter: 2, width: 3, depth: 2, sides: 6, height: 4, baseDepth: 3, tolerance: 0.15, depthTolerance: 0.3, chamfer: 0.3, rotation: 0, taper: 15, taperStart: 50 };
 
 /** Facce di taglio condivise dalle due parti e realmente presenti su entrambe le superfici. */
 function sharedFaces(ctx: ToolContext, a: ComponentDoc, b: ComponentDoc): CutFaceMeta[] {
@@ -71,31 +71,150 @@ function layoutDirection(kind: 'auto' | 'horizontal' | 'vertical', normal: Vec3,
   return [d.x, d.y, d.z];
 }
 
+/**
+ * Solido di anteprima (sistema dell'incastro) con lo stesso profilo del motore:
+ * sezione nominale scalata dalla rastremazione (o conicità del cono) + `grow`, da z0 a z1.
+ */
+function profileGeometry(p: ConnectorParams, grow: number, z0: number, z1: number): BufferGeometry {
+  const zs = [z0, z1];
+  if ((p.taper ?? 0) > 0 && p.shape !== 'cone') zs.push((p.height * (p.taperStart ?? 50)) / 100, p.height);
+  const levels = [...new Set(zs.filter((z) => z >= z0 && z <= z1).sort((x, y) => x - y))];
+  const n = p.shape === 'rect' ? 4 : p.shape === 'polygon' ? Math.round(p.sides) : 32;
+  const ring = (z: number): [number, number][] => {
+    const k = taperScale(p, z);
+    if (p.shape === 'rect') {
+      const hx = (p.width * k) / 2 + grow, hy = (p.depth * k) / 2 + grow;
+      return [[hx, hy], [-hx, hy], [-hx, -hy], [hx, -hy]];
+    }
+    const r = p.shape === 'cone' ? p.diameter / 2 + ((p.tipDiameter - p.diameter) / 2) * ((z + p.baseDepth) / (p.baseDepth + p.height)) + grow : (p.diameter / 2) * k + grow;
+    return Array.from({ length: n }, (_, i) => [r * Math.cos((2 * Math.PI * i) / n), r * Math.sin((2 * Math.PI * i) / n)] as [number, number]);
+  };
+  const pos: number[] = [];
+  const tri = (a: number[], b: number[], c: number[]) => pos.push(...a, ...b, ...c);
+  const rings = levels.map((z) => ring(z).map(([x, y]) => [x, y, z]));
+  for (let l = 0; l + 1 < rings.length; l++)
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      tri(rings[l][i], rings[l][j], rings[l + 1][j]);
+      tri(rings[l][i], rings[l + 1][j], rings[l + 1][i]);
+    }
+  const bottom = rings[0], top = rings[rings.length - 1];
+  for (let i = 1; i + 1 < n; i++) {
+    tri(bottom[0], bottom[i + 1], bottom[i]);
+    tri(top[0], top[i], top[i + 1]);
+  }
+  const geo = new BufferGeometry();
+  geo.setAttribute('position', new Float32BufferAttribute(pos, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
 function pinPreview(p: ConnectorParams, placements: ConnectorPlacement[]): Group {
   const g = new Group();
   const pinMat = new MeshStandardMaterial({ color: 0xe6c86e, transparent: true, opacity: 0.9, depthTest: false });
   const holeMat = new MeshStandardMaterial({ color: 0x4f8ff7, transparent: true, opacity: 0.25, depthTest: false, wireframe: true });
-  const len = p.height + p.baseDepth;
-  const make = (grow: number, mat: MeshStandardMaterial | MeshBasicMaterial, extra: number) => {
-    let geo: BufferGeometry;
-    const L = len + extra;
-    if (p.shape === 'rect') geo = new BoxGeometry(p.width + 2 * grow, p.depth + 2 * grow, L);
-    else {
-      const segs = p.shape === 'polygon' ? Math.round(p.sides) : 32;
-      const rTop = (p.shape === 'cone' ? p.tipDiameter : p.diameter) / 2 + grow;
-      geo = new CylinderGeometry(rTop, p.diameter / 2 + grow, L, segs).rotateX(Math.PI / 2);
-    }
-    geo.translate(0, 0, -p.baseDepth + L / 2);
-    return new Mesh(geo, mat);
-  };
   for (const pl of placements) {
     const f = connectorFrame(pl, p.rotation);
-    const pin = make(0, pinMat, 0);
-    const hole = make(p.tolerance, holeMat, p.depthTolerance);
+    const pin = new Mesh(profileGeometry(p, 0, -p.baseDepth, p.height), pinMat);
+    const hole = new Mesh(profileGeometry(p, p.tolerance, -p.baseDepth, p.height + p.depthTolerance), holeMat);
     pin.applyMatrix4(f);
     hole.applyMatrix4(f);
     pin.renderOrder = hole.renderOrder = 25;
     g.add(pin, hole);
+  }
+  return g;
+}
+
+/** Sprite di testo a dimensione costante sullo schermo (sempre visibile). */
+function textSprite(text: string, bg: string, height = 0.032, round = false): Sprite {
+  const c = document.createElement('canvas');
+  const H = 64;
+  const ctx2 = c.getContext('2d')!;
+  ctx2.font = 'bold 38px system-ui, sans-serif';
+  const W = round ? H : Math.max(H, Math.ceil(ctx2.measureText(text).width) + 32);
+  c.width = W;
+  c.height = H;
+  const g = c.getContext('2d')!;
+  g.fillStyle = bg;
+  g.strokeStyle = 'rgba(255,255,255,0.9)';
+  g.lineWidth = 4;
+  g.beginPath();
+  if (round) g.arc(H / 2, H / 2, H / 2 - 4, 0, Math.PI * 2);
+  else g.roundRect(2, 2, W - 4, H - 4, 14);
+  g.fill();
+  g.stroke();
+  if (text) {
+    g.fillStyle = '#fff';
+    g.font = 'bold 38px system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(text, W / 2, H / 2 + 2);
+  }
+  const tex = new CanvasTexture(c);
+  const mat = new SpriteMaterial({ map: tex, depthTest: false, sizeAttenuation: false, transparent: true });
+  mat.addEventListener('dispose', () => tex.dispose());
+  const sp = new Sprite(mat);
+  sp.scale.set((height * W) / H, height, 1);
+  sp.renderOrder = 40;
+  return sp;
+}
+
+/** Etichetta "A · perno" / "B · sede" al centro della parte (spazio locale). */
+function partLabel(ctx: ToolContext, id: string, text: string, color: string): Group | null {
+  const o = ctx.viewer.getComponentObjects(id);
+  if (!o) return null;
+  const geo = o.mesh.geometry;
+  if (!geo.boundingBox) geo.computeBoundingBox();
+  const g = new Group();
+  const sp = textSprite(text, color, 0.036);
+  geo.boundingBox!.getCenter(sp.position);
+  g.add(sp);
+  return g;
+}
+
+/**
+ * Maniglie di larghezza: una per perno sul lato X del sistema dell'incastro (e una sul
+ * lato Y per il rettangolo), a un quarto dell'altezza (zona a sezione piena).
+ */
+interface WidthHandle {
+  index: number;
+  /** 'x' = diametro o larghezza, 'y' = profondità della sezione rettangolare */
+  axis: 'x' | 'y';
+  local: Vector3;
+}
+const HANDLE_Z = (p: ConnectorParams) => Math.min(p.height * 0.25, (p.height * (p.taperStart ?? 50)) / 100);
+function widthHandles(p: ConnectorParams, placements: ConnectorPlacement[]): WidthHandle[] {
+  const out: WidthHandle[] = [];
+  const z = HANDLE_Z(p);
+  placements.forEach((pl, index) => {
+    const f = connectorFrame(pl, p.rotation);
+    const hx = p.shape === 'rect' ? p.width / 2 : p.diameter / 2;
+    out.push({ index, axis: 'x', local: new Vector3(hx, 0, z).applyMatrix4(f) });
+    if (p.shape === 'rect') out.push({ index, axis: 'y', local: new Vector3(0, p.depth / 2, z).applyMatrix4(f) });
+  });
+  return out;
+}
+function handlesOverlay(p: ConnectorParams, placements: ConnectorPlacement[], active: WidthHandle | null): Group {
+  const g = new Group();
+  const z = HANDLE_Z(p);
+  const lineMat = new LineBasicMaterial({ color: 0xff7a1a, depthTest: false, transparent: true });
+  for (const h of widthHandles(p, placements)) {
+    const f = connectorFrame(placements[h.index], p.rotation);
+    const isActive = !!active && active.index === h.index && active.axis === h.axis;
+    const sp = textSprite('', isActive ? '#ff3d00' : '#ff7a1a', isActive ? 0.026 : 0.02, true);
+    sp.position.copy(h.local);
+    g.add(sp);
+    // segmento dal centro del perno alla maniglia: indica la direzione di trascinamento
+    const line = new Line(new BufferGeometry().setFromPoints([new Vector3(0, 0, z).applyMatrix4(f), h.local]), lineMat);
+    line.renderOrder = 39;
+    g.add(line);
+    if (isActive) {
+      const v = h.axis === 'y' ? p.depth : p.shape === 'rect' ? p.width : p.diameter;
+      const lab = textSprite(`${h.axis === 'y' ? 'prof.' : p.shape === 'rect' ? 'largh.' : 'Ø'} ${fmt(v, 2)} mm`, '#222a', 0.028);
+      lab.center.set(-0.15, -0.3);
+      lab.position.copy(h.local);
+      g.add(lab);
+    }
   }
   return g;
 }
@@ -122,6 +241,11 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
   const [explode, setExplode] = useState(0);
   const [msg, setMsg] = useState<string | null>(null);
   const [result, setResult] = useState<ConnectorData | null>(null);
+  // maniglia di larghezza sotto il cursore o trascinata
+  const [activeHandle, setActiveHandle] = useState<WidthHandle | null>(null);
+  const dragging = useRef<WidthHandle | null>(null);
+  const live = useRef({ params, placements });
+  live.current = { params, placements };
 
   // due parti selezionate, oppure una sola parte tagliata: la compagna viene trovata automaticamente
   const single = selection.length === 1 ? components.find((c) => c.id === selection[0]) : undefined;
@@ -165,7 +289,8 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
   };
   useEffect(() => {
     if (editing && existing) {
-      setParams(existing.params);
+      // incastri salvati prima della rastremazione: perni dritti (taper assente = 0)
+      setParams({ ...existing.params, taper: existing.params.taper ?? 0, taperStart: existing.params.taperStart ?? 50 });
       setPlacements(existing.placements);
       setCount(existing.placements.length);
       setAutoCount(false);
@@ -176,7 +301,9 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
   const lastLayout = useRef('');
   useEffect(() => {
     const key = `${autoCount}|${autoCount ? '' : count}|${layout}|${edge}|${footprintRadius(params)}|${axisMode}|${tilt.tilt}|${tilt.az}`;
-    if (skipLayout.current) skipLayout.current = false;
+    // durante il trascinamento di una maniglia i perni restano dove sono
+    if (dragging.current) lastLayout.current = key;
+    else if (skipLayout.current) skipLayout.current = false;
     else if (lastLayout.current && lastLayout.current !== key) place();
     lastLayout.current = key;
   }, [autoCount, count, layout, edge, params, axisMode, tilt]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -185,6 +312,7 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
   useEffect(() => {
     if (!A || !B) return;
     ctx.viewer.setComponentOverlay(A.id, 'connectors', placements.length && !errors.length ? pinPreview(params, placements) : null);
+    ctx.viewer.setComponentOverlay(A.id, 'connectorHandles', placements.length && !errors.length ? handlesOverlay(params, placements, activeHandle) : null);
     const ob = ctx.viewer.getComponentObjects(B.id);
     // A sempre opaca (dopo "Inverti A / B" poteva restare trasparente)
     const oa0 = ctx.viewer.getComponentObjects(A.id);
@@ -213,7 +341,94 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
         ob.group.updateMatrixWorld(true);
       }
     }
-  }, [ctx, A?.id, B?.id, placements, params, ghostB, explode, viewRev]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ctx, A?.id, B?.id, placements, params, ghostB, explode, viewRev, activeHandle]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // etichette "A · perno" e "B · sede" nella scena (seguono "Inverti A / B" e la vista esplosa)
+  useEffect(() => {
+    if (!A || !B) return;
+    for (const c of components) if (c.id !== A.id && c.id !== B.id) ctx.viewer.setComponentOverlay(c.id, 'connectorLabel', null);
+    ctx.viewer.setComponentOverlay(A.id, 'connectorLabel', partLabel(ctx, A.id, 'A · perno', '#b8901e'));
+    ctx.viewer.setComponentOverlay(B.id, 'connectorLabel', partLabel(ctx, B.id, 'B · sede', '#2f6fd6'));
+  }, [ctx, A?.id, B?.id, A?.geometryId, B?.geometryId, viewRev]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // maniglie: trascinandole si allarga o restringe la sezione dei perni in tempo reale
+  useEffect(() => {
+    if (clickMode || !A) return;
+    const el = () => ctx.viewer.renderer.domElement;
+    const frameWorld = (i: number) => {
+      const oa = ctx.viewer.getComponentObjects(A.id);
+      const { params: p, placements: pls } = live.current;
+      if (!oa || !pls[i]) return null;
+      oa.group.updateMatrixWorld(true);
+      return new Matrix4().multiplyMatrices(oa.group.matrixWorld, connectorFrame(pls[i], p.rotation));
+    };
+    const hovered = (e: PointerEvent): WidthHandle | null => {
+      const oa = ctx.viewer.getComponentObjects(A.id);
+      const { params: p, placements: pls } = live.current;
+      if (!oa || !pls.length || validateParams(p).length) return null;
+      const r = el().getBoundingClientRect();
+      const m = new Vector2(e.clientX - r.left, e.clientY - r.top);
+      let best: WidthHandle | null = null, bestD = 12; // px
+      for (const h of widthHandles(p, pls)) {
+        const d = ctx.viewer.toScreen(h.local.clone().applyMatrix4(oa.group.matrixWorld)).distanceTo(m);
+        if (d < bestD) (bestD = d), (best = h);
+      }
+      return best;
+    };
+    let hover: WidthHandle | null = null;
+    const same = (a: WidthHandle | null, b: WidthHandle | null) => a === b || (!!a && !!b && a.index === b.index && a.axis === b.axis);
+    const setHover = (h: WidthHandle | null, force = false) => {
+      if (!force && same(h, hover)) return;
+      hover = h;
+      ctx.viewer.setToolMouse(!!h); // sopra una maniglia il tasto sinistro non ruota la vista
+      el().style.cursor = h ? 'ew-resize' : '';
+      setActiveHandle(h);
+    };
+    ctx.viewer.pointerHandler = {
+      down: (e) => {
+        if (e.button !== 0) return false;
+        const h = hovered(e);
+        if (!h) return false;
+        dragging.current = h;
+        setActiveHandle(h);
+        return true;
+      },
+      move: (e) => {
+        const h = dragging.current;
+        if (!h) return setHover(hovered(e));
+        const M = frameWorld(h.index);
+        if (!M) return;
+        const { params: p } = live.current;
+        // punto della retta radiale (sistema dell'incastro) più vicino al raggio del cursore
+        const ray = ctx.viewer.rayFromClient(e.clientX, e.clientY).applyMatrix4(M.clone().invert());
+        const u = h.axis === 'x' ? new Vector3(1, 0, 0) : new Vector3(0, 1, 0);
+        const w0 = ray.origin.clone().sub(new Vector3(0, 0, HANDLE_Z(p)));
+        const b = ray.direction.dot(u), dd = ray.direction.dot(w0), ee = u.dot(w0);
+        const den = 1 - b * b;
+        if (den < 1e-4) return; // raggio parallelo alla retta: nessuna misura affidabile
+        const t = Math.abs((ee - b * dd) / den);
+        const size = Math.max(0.5, Math.round((2 * t) / 0.05) * 0.05);
+        setParams((q) => {
+          if (h.axis === 'y') return q.depth === size ? q : { ...q, depth: size };
+          if (q.shape === 'rect') return q.width === size ? q : { ...q, width: size };
+          if (q.diameter === size) return q;
+          // cono: la punta segue in proporzione
+          return { ...q, diameter: size, tipDiameter: q.shape === 'cone' ? Math.round(((q.tipDiameter * size) / q.diameter) * 100) / 100 : q.tipDiameter };
+        });
+      },
+      up: (e) => {
+        dragging.current = null;
+        setHover(hovered(e), true);
+      },
+    };
+    return () => {
+      dragging.current = null;
+      ctx.viewer.pointerHandler = null;
+      ctx.viewer.setToolMouse(false);
+      el().style.cursor = '';
+      setActiveHandle(null);
+    };
+  }, [clickMode, ctx, A?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // click sulla faccia di taglio di A (con B nascosta) per aggiungere un incastro
   useEffect(() => {
@@ -249,7 +464,7 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
   // uscita: ripristina il viewer dal documento
   useEffect(
     () => () => {
-      for (const c of components) ctx.viewer.setComponentOverlay(c.id, 'connectors', null);
+      for (const c of components) for (const k of ['connectors', 'connectorHandles', 'connectorLabel']) ctx.viewer.setComponentOverlay(c.id, k, null);
       ctx.models.refreshViewer();
     },
     [ctx], // eslint-disable-line react-hooks/exhaustive-deps
@@ -330,8 +545,21 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
         {num('Altezza (in B)', 'height')}
         {num(params.mode === 'dowel' ? 'Profondità in A' : 'Radice in A', 'baseDepth')}
         {num('Smusso', 'chamfer', 0.05)}
+        {params.shape !== 'cone' && (
+          <>
+            <span title="Riduzione della sezione in punta: il perno è pieno alla base e si restringe verso la fine dell'altezza">Restringimento in punta (%)</span>
+            <NumberField value={params.taper ?? 0} step={5} min={0} max={60} decimals={0} onCommit={(v) => set('taper', v)} />
+            {(params.taper ?? 0) > 0 && (
+              <>
+                <span title="Quota da cui il perno inizia a restringersi, in % dell'altezza in B">Inizio restringimento (% altezza)</span>
+                <NumberField value={params.taperStart ?? 50} step={10} min={0} max={95} decimals={0} onCommit={(v) => set('taperStart', v)} />
+              </>
+            )}
+          </>
+        )}
         {(params.shape === 'rect' || params.shape === 'polygon') && num('Rotazione (°)', 'rotation', 15, -360)}
       </div>
+      <p className="hint">Trascina le maniglie arancioni sui perni per allargarli o restringerli.</p>
       <h3>Tolleranze (mm)</h3>
       <div className="xform-grid two">
         {num('Gioco radiale', 'tolerance', 0.05)}
@@ -345,7 +573,7 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
           Suggerimento FDM
         </button>
       </div>
-      <p className="hint">Nessun valore è imposto: i suggerimenti impostano solo valori di partenza modificabili.</p>
+      <p className="hint">La sede nella femmina è più larga del perno del gioco radiale (e più profonda del gioco in profondità), anche nel tratto che si restringe. Nessun valore è imposto: i suggerimenti impostano solo valori di partenza modificabili.</p>
       <h3>Posizione e orientamento</h3>
       <div className="xform-grid two">
         <span>Numero</span>

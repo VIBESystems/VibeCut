@@ -43,6 +43,15 @@ export interface ConnectorParams {
   chamfer: number;
   /** rotazione attorno all'asse (gradi): orienta rettangoli e poligoni */
   rotation: number;
+  /**
+   * Rastremazione verso la punta (cilindro, rettangolo, poligono), in % della sezione:
+   * 0 = nessuna; 15 = in punta la sezione è l'85% di quella nominale. La sede segue
+   * lo stesso profilo allargato del gioco radiale (gioco costante su tutta l'altezza).
+   * Facoltativa: gli incastri salvati prima della 1.4 non la hanno (= 0).
+   */
+  taper?: number;
+  /** quota (in % dell'altezza in B) da cui inizia il restringimento; prima la sezione è piena */
+  taperStart?: number;
 }
 
 export interface ConnectorPlacement {
@@ -93,6 +102,19 @@ export function footprintRadius(p: ConnectorParams): number {
   return r + p.tolerance + p.chamfer;
 }
 
+/**
+ * Fattore di scala della sezione nominale alla quota z (sistema dell'incastro):
+ * 1 fino a taperStart·altezza, poi lineare fino a 1 − taper in punta (z = altezza);
+ * oltre la punta (fondo della sede) resta quello della punta. Il cono ha la sua conicità.
+ */
+export function taperScale(p: ConnectorParams, z: number): number {
+  const t = (p.taper ?? 0) / 100;
+  if (!(t > 0) || p.shape === 'cone') return 1;
+  const zs = (p.height * (p.taperStart ?? 50)) / 100;
+  if (z <= zs) return 1;
+  return 1 - t * Math.min(1, (z - zs) / Math.max(1e-9, p.height - zs));
+}
+
 export function validateParams(p: ConnectorParams): string[] {
   const e: string[] = [];
   const pos = (v: number, n: string) => !(v > 0) && e.push(`${n} deve essere maggiore di zero.`);
@@ -107,7 +129,9 @@ export function validateParams(p: ConnectorParams): string[] {
   if (!(p.tolerance >= 0)) e.push('La tolleranza non può essere negativa.');
   if (!(p.depthTolerance >= 0)) e.push('La tolleranza di profondità non può essere negativa.');
   if (!(p.chamfer >= 0)) e.push('Lo smusso non può essere negativo.');
-  const minSize = p.shape === 'rect' ? Math.min(p.width, p.depth) : p.shape === 'cone' ? p.tipDiameter : p.diameter;
+  if (p.taper !== undefined && !(p.taper >= 0 && p.taper <= 60)) e.push('La rastremazione deve essere tra 0 e 60%.');
+  if (p.taperStart !== undefined && !(p.taperStart >= 0 && p.taperStart < 100)) e.push("L'inizio della rastremazione deve essere tra 0 e 99% dell'altezza.");
+  const minSize = (p.shape === 'rect' ? Math.min(p.width, p.depth) : p.shape === 'cone' ? p.tipDiameter : p.diameter) * taperScale(p, p.height);
   if (p.chamfer * 2 >= minSize) e.push('Lo smusso è troppo grande rispetto alla sezione del perno.');
   if (p.chamfer >= p.height) e.push('Lo smusso è maggiore dell\'altezza del perno.');
   return e;
@@ -130,20 +154,25 @@ function profileSolid(w: ManifoldWasm, p: ConnectorParams, grow: number, z0: num
   const segs = p.shape === 'polygon' ? Math.round(p.sides) : 48;
   const parts: M[] = [];
   // raggio alla quota z: per il cono la conicità è definita sull'intervallo NOMINALE del
-  // perno [−baseDepth, height], uguale per perno e sede (stesso angolo → gioco costante)
+  // perno [−baseDepth, height], uguale per perno e sede (stesso angolo → gioco costante);
+  // per le altre forme la rastremazione scala la sezione NOMINALE e poi aggiunge `grow`
   const rAt = (z: number) => {
-    if (p.shape !== 'cone') return p.diameter / 2 + grow;
+    if (p.shape !== 'cone') return (p.diameter / 2) * taperScale(p, z) + grow;
     const t = (z + p.baseDepth) / (p.baseDepth + p.height);
     return p.diameter / 2 + (p.tipDiameter / 2 - p.diameter / 2) * t + grow;
   };
-  const seg = (za: number, zb: number, sa: number, sb: number) => {
-    // sa/sb: riduzione (smusso) del raggio o del semilato agli estremi
+  const ct = Math.max(0, chamferTop), cb = Math.max(0, chamferBottom);
+  // riduzione (smusso) del raggio o del semilato alla quota z: lineare tra i punti di rottura
+  const red = (z: number) => Math.max(0, cb - (z - z0)) + Math.max(0, ct - (z1 - z));
+  const seg = (za: number, zb: number) => {
     if (zb - za <= 1e-9) return;
+    const sa = red(za), sb = red(zb);
     if (p.shape === 'rect') {
-      const W = p.width + 2 * grow, D = p.depth + 2 * grow;
-      const cs = w.CrossSection.square([W - 2 * sa, D - 2 * sa], true);
-      const scale = [(W - 2 * sb) / (W - 2 * sa), (D - 2 * sb) / (D - 2 * sa)];
-      const ex = Man.extrude(cs, zb - za, 0, 0, scale) as M;
+      const ka = taperScale(p, za), kb = taperScale(p, zb);
+      const Wa = p.width * ka + 2 * grow - 2 * sa, Da = p.depth * ka + 2 * grow - 2 * sa;
+      const Wb = p.width * kb + 2 * grow - 2 * sb, Db = p.depth * kb + 2 * grow - 2 * sb;
+      const cs = w.CrossSection.square([Wa, Da], true);
+      const ex = Man.extrude(cs, zb - za, 0, 0, [Wb / Wa, Db / Da]) as M;
       cs.delete();
       parts.push(ex.translate([0, 0, za]));
       ex.delete();
@@ -153,10 +182,11 @@ function profileSolid(w: ManifoldWasm, p: ConnectorParams, grow: number, z0: num
       c.delete();
     }
   };
-  const ct = Math.max(0, chamferTop), cb = Math.max(0, chamferBottom);
-  seg(z0, z0 + cb, cb, 0);
-  seg(z0 + cb, z1 - ct, 0, 0);
-  seg(z1 - ct, z1, 0, ct);
+  // punti di rottura del profilo: estremi, fine/inizio degli smussi, inizio della rastremazione
+  const breaks = [z0, z0 + cb, z1 - ct, z1];
+  if ((p.taper ?? 0) > 0 && p.shape !== 'cone') breaks.push((p.height * (p.taperStart ?? 50)) / 100, p.height);
+  const zs = [...new Set(breaks.filter((z) => z >= z0 && z <= z1).sort((a, b) => a - b))];
+  for (let i = 0; i + 1 < zs.length; i++) seg(zs[i], zs[i + 1]);
   let s = parts[0];
   for (let i = 1; i < parts.length; i++) {
     const u = s.add(parts[i]);

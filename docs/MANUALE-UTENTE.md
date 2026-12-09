@@ -174,13 +174,18 @@ Aggiunge perni e sedi sulle facce di taglio per riassemblare le parti stampate.
    seleziona **una parte tagliata** (la parte compagna viene trovata da sola) oppure le due parti con
    Shift/⌘ + clic, e scegli **Incastri**. I perni sono già proposti: **perpendicolari alla faccia di taglio**
    (il pannello indica l'orientamento, es. *asse orizzontale, X* per un taglio verticale).
-   **Inverti A / B** scambia le parti (A riceve il perno, B la sede).
+   **Inverti A / B** scambia le parti (A riceve il perno, B la sede); nella scena le etichette
+   **A · perno** e **B · sede** indicano quale parte è quale.
 2. *Tipo*:
    - **Forma**: perno cilindrico, perno conico, perno rettangolare, personalizzato (poligono a N lati);
    - **Incastro**: *maschio su A / femmina su B* (perno unito ad A) oppure *perno separato* (sedi su
      entrambe le parti e perni come componenti da stampare a parte).
 3. *Dimensioni (mm)*: diametro (o larghezza × profondità, lati), *Altezza (in B)*, *Radice in A* /
-   *Profondità in A*, *Smusso*.
+   *Profondità in A*, *Smusso*. **Restringimento in punta (%)** (cilindro, rettangolo, poligono; predefinito 15%):
+   il perno è pieno alla base e si restringe verso la fine dell'altezza a partire da **Inizio restringimento
+   (% altezza)** (predefinito 50%), così entra più facilmente; 0% = perno dritto. La sede segue lo stesso
+   profilo con il gioco radiale. Nella scena puoi anche **trascinare le maniglie arancioni** sui perni per
+   allargarli o restringerli in tempo reale (la misura compare accanto alla maniglia).
 4. *Tolleranze (mm)*: **Gioco radiale** e **Gioco in profondità**. *Suggerimento resina* (0,10 / 0,20) e
    *Suggerimento FDM* (0,20 / 0,40) sono **valori iniziali indicativi**: verificali con una stampa di prova del tuo materiale.
 5. *Posizione e orientamento*:

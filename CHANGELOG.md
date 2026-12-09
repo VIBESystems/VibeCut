@@ -15,6 +15,14 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+### Aggiunto
+- Incastri: nella scena le due parti sono indicate dalle etichette **A · perno** e **B · sede** (seguono *Inverti A / B* e la vista esplosa).
+- Incastri: perni **rastremati** (cilindro, rettangolo, poligono): pieni alla base e più stretti verso la punta. *Restringimento in punta (%)* (predefinito 15%) e *Inizio restringimento (% altezza)* (predefinito 50%). La sede nella femmina segue lo stesso profilo allargato del gioco radiale, quindi il gioco resta costante anche nel tratto che si restringe.
+- Incastri: **maniglie arancioni** sui perni nella scena: trascinandole si allarga o restringe la sezione (diametro, oppure larghezza e profondità del rettangolo) in tempo reale, con la misura accanto alla maniglia.
+
+### Modificato
+- Gli incastri creati con le versioni precedenti restano dritti quando vengono modificati (restringimento 0%).
+
 ## [1.3.0] – 2026-12-07
 
 ### Aggiunto

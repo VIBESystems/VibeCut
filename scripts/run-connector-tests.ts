@@ -143,6 +143,43 @@ await T.step('cono', () => shapeCase('cono', { ...base, shape: 'cone', diameter:
 await T.step('rettangolare ruotato di 30°', () => shapeCase('rettangolo', { ...base, shape: 'rect', width: 5, depth: 3, rotation: 30, chamfer: 0.3 }));
 await T.step('poligonale (esagono) — perno personalizzato', () => shapeCase('esagono', { ...base, shape: 'polygon', sides: 6, diameter: 4, chamfer: 0.2 }));
 
+// rastremazione: sezione piena fino a metà altezza, poi restringimento lineare fino all'80% in punta;
+// la sede segue lo stesso profilo + gioco (oltre la punta resta la sezione della punta)
+const frustum = (h: number, R: number, r: number) => (Math.PI * h * (R * R + R * r + r * r)) / 3;
+await T.step('perno rastremato (−20% dalla metà): volume della sede = profilo + gioco (±3%)', () =>
+  shapeCase('cilindro rastremato', { ...base, diameter: 4, chamfer: 0, taper: 20, taperStart: 50 }, Math.PI * 2.15 ** 2 * 2 + frustum(2, 2.15, 1.75) + Math.PI * 1.75 ** 2 * 0.3),
+);
+await T.step('rastremazione: perno e sede più piccoli di quelli dritti, gioco costante', async () => {
+  const pts = [{ point: [20, 15, 12] as Vec3, axis: [0, 0, 1] as Vec3 }];
+  const r0 = await conn(low, high, pts, { ...base, diameter: 4 });
+  const r1 = await conn(low, high, pts, { ...base, diameter: 4, taper: 25, taperStart: 30 });
+  assert(r0.ok && r1.ok, r1.ok ? 'errore' : r1.message);
+  const pin0 = r0.data.volumes.aAfter - r0.data.volumes.aBefore, pin1 = r1.data.volumes.aAfter - r1.data.volumes.aBefore;
+  const hole0 = r0.data.volumes.bBefore - r0.data.volumes.bAfter, hole1 = r1.data.volumes.bBefore - r1.data.volumes.bAfter;
+  assert(pin1 < pin0 && hole1 < hole0 && hole1 > pin1, `${pin0} ${pin1} ${hole0} ${hole1}`);
+  return `perno ${pin0.toFixed(2)} → ${pin1.toFixed(2)} mm³, sede ${hole0.toFixed(2)} → ${hole1.toFixed(2)} mm³`;
+});
+await T.step('rastremazione su rettangolo ed esagono, e con perno separato', async () => {
+  const out = [
+    await shapeCase('rettangolo rastremato', { ...base, shape: 'rect', width: 5, depth: 3, rotation: 30, taper: 20, taperStart: 40 }),
+    await shapeCase('esagono rastremato', { ...base, shape: 'polygon', sides: 6, diameter: 4, taper: 15 }),
+  ];
+  const p = { ...base, mode: 'dowel' as const, diameter: 3, taper: 20 };
+  const pts = autoPlace(lowFace, lowFace.normal, 2, 2 + footprintRadius(p), 2 * footprintRadius(p) + 1).points;
+  const r = await conn(low, high, pts.map((x) => ({ point: x, axis: lowFace.normal })), p);
+  assert(r.ok, r.ok ? '' : r.message);
+  const [a2, b2, ...dw] = r.out.geometries;
+  let ov = overlap(a2.mesh, b2.mesh);
+  for (const d of dw) ov += overlap(d.mesh, a2.mesh) + overlap(d.mesh, b2.mesh);
+  assert(ov < 3e-3, `compenetrazione ${ov}`);
+  return `${out.join(' · ')} · perni separati rastremati: compenetrazione ${ov.toExponential(1)}`;
+});
+await T.step('rastremazione fuori intervallo rifiutata', async () => {
+  const r = await conn(low, high, [{ point: [20, 15, 12], axis: [0, 0, 1] }], { ...base, taper: 80 });
+  assert(!r.ok && /rastremazione/.test(r.message), r.ok ? 'accettata' : r.message);
+  return r.message;
+});
+
 await T.step('tolleranze diverse (resina 0,05 mm / FDM 0,25 mm): sede più grande con gioco maggiore', async () => {
   const pts = [{ point: [20, 15, 12] as Vec3, axis: [0, 0, 1] as Vec3 }];
   const r1 = await conn(low, high, pts, { ...base, diameter: 4, chamfer: 0, tolerance: 0.05 });
