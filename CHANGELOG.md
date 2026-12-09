@@ -15,6 +15,8 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+## [1.4.0] – 2026-12-09
+
 ### Aggiunto
 - Incastri: nella scena le due parti sono indicate dalle etichette **A · perno** e **B · sede** (seguono *Inverti A / B* e la vista esplosa).
 - Incastri: perni **rastremati** (cilindro, rettangolo, poligono): pieni alla base e più stretti verso la punta. *Restringimento in punta (%)* (predefinito 15%) e *Inizio restringimento (% altezza)* (predefinito 50%). La sede nella femmina segue lo stesso profilo allargato del gioco radiale, quindi il gioco resta costante anche nel tratto che si restringe.
