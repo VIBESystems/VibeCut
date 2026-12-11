@@ -14,7 +14,7 @@ import {
 } from 'three';
 import type { SurfacePoint, Vec3 } from '../../engine/types';
 import { densifyPath, resamplePath, smoothPath } from '../../path/pathOps';
-import { circleAt, fitShape, shapePath, type PathShape } from '../../path/pathShapes';
+import { circleAt, fitShape, moveShape, planarDistance, projectAlong, shapePath, type PathShape } from '../../path/pathShapes';
 import { createSurfaceQuery, type SurfaceQuery } from '../../path/surfaceQuery';
 import type { SceneViewer } from '../../viewer/SceneViewer';
 
@@ -51,6 +51,9 @@ export class SurfacePathEditor {
   /** forma geometrica da cui derivano i punti (null = percorso libero) */
   shape: PathShape | null = null;
   private circleCenter: Vec3 | null = null;
+  /** maniglia della forma trascinata: centro (sposta) o bordo (allarga/restringe) */
+  private shapeDrag: 'move' | 'size' | null = null;
+  private shapeHover: 'move' | 'size' | null = null;
   private dense: SurfacePoint[] = [];
   private undoStack: Snap[] = [];
   private redoStack: Snap[] = [];
@@ -93,6 +96,8 @@ export class SurfacePathEditor {
     if (this.componentId) this.viewer.setComponentOverlay(this.componentId, 'path', null);
     this.viewer.pointerHandler = null;
     this.viewer.setToolMouse(false);
+    this.viewer.renderer.domElement.style.cursor = '';
+    this.shapeHover = this.shapeDrag = null;
     this.componentId = null;
     this.geometryId = null;
   }
@@ -270,9 +275,43 @@ export class SurfacePathEditor {
     return h ? { position: [h.localPoint.x, h.localPoint.y, h.localPoint.z], faceIndex: h.faceIndex } : null;
   }
 
+  /** Posizioni delle maniglie della forma: centro sulla superficie e primo punto del bordo (asse u). */
+  private shapeHandles(): { move: Vec3; size: Vec3 } | null {
+    if (!this.shape || !this.points.length || !this.query) return null;
+    // centro: dove l'asse della forma incontra la superficie (come i punti del contorno)
+    const c = projectAlong(this.shape.center, this.shape.normal, this.query, Math.max(this.shape.ra, this.shape.rb) * 2) ?? this.query.closestPoint(this.shape.center);
+    return { move: c ? c.position : this.shape.center, size: this.points[0].position };
+  }
+  private handleAt(e: PointerEvent): 'move' | 'size' | null {
+    const h = this.shapeHandles();
+    if (!h) return null;
+    const s = this.canvasPos(e);
+    const dm = this.viewer.toScreen(this.worldOf(h.move)).distanceTo(s);
+    const ds = this.viewer.toScreen(this.worldOf(h.size)).distanceTo(s);
+    if (Math.min(dm, ds) > 14) return null;
+    return ds <= dm ? 'size' : 'move';
+  }
+  private setShapeHover(h: 'move' | 'size' | null) {
+    if (h === this.shapeHover) return;
+    this.shapeHover = h;
+    // sopra una maniglia il tasto sinistro afferra la forma anche in "Naviga"
+    if (this.mode === 'navigate') this.viewer.setToolMouse(!!h);
+    this.viewer.renderer.domElement.style.cursor = h === 'move' ? 'move' : h === 'size' ? 'nwse-resize' : '';
+    this.update();
+  }
+
   private handler = {
     down: (e: PointerEvent): boolean => {
-      if (e.button !== 0 || this.mode === 'navigate' || !this.componentId) return false;
+      if (e.button !== 0 || !this.componentId) return false;
+      const sh = this.handleAt(e);
+      if (sh && this.shape) {
+        const shape = this.shape;
+        this.snapshot(); // annullabile; lo snapshot rende il percorso libero: si ripristina la forma
+        this.shape = shape;
+        this.shapeDrag = sh;
+        return true;
+      }
+      if (this.mode === 'navigate') return false;
       if (this.mode === 'circle') {
         const hit = this.pick(e);
         if (!hit) return true;
@@ -327,6 +366,18 @@ export class SurfacePathEditor {
       return true;
     },
     move: (e: PointerEvent) => {
+      if (this.shapeDrag && this.shape && this.query) {
+        const hit = this.pick(e);
+        if (!hit) return;
+        if (this.shapeDrag === 'move') this.applyShape(moveShape(this.shape, hit.position, this.query), false);
+        else {
+          // nuovo semiasse u = distanza nel piano; il rapporto larghezza/altezza resta invariato
+          const ra = Math.max(planarDistance(this.shape, hit.position), this.query.meanEdgeLength * 3);
+          this.applyShape({ ...this.shape, ra, rb: (this.shape.rb * ra) / this.shape.ra }, false);
+        }
+        return;
+      }
+      if (!this.circleCenter && !this.drawing && this.dragIndex < 0) this.setShapeHover(this.handleAt(e));
       if (this.circleCenter && this.query) {
         // raggio = distanza dal centro del punto di superficie sotto il cursore
         const hit = this.pick(e);
@@ -353,6 +404,7 @@ export class SurfacePathEditor {
       }
     },
     up: () => {
+      this.shapeDrag = null;
       this.circleCenter = null;
       this.drawing = false;
       this.dragIndex = -1;
@@ -403,6 +455,20 @@ export class SurfacePathEditor {
         });
         group.add(markers);
       }
+    }
+    // maniglie della forma: centro (sposta) e bordo (allarga/restringe)
+    const hs = this.shapeHandles();
+    if (hs) {
+      const r = this.radius * 0.014;
+      const hm = new InstancedMesh(new SphereGeometry(r, 12, 10), new MeshBasicMaterial({ depthTest: false, transparent: true }), 2);
+      hm.renderOrder = 17;
+      const m = new Matrix4();
+      const active = this.shapeDrag ?? this.shapeHover;
+      hm.setMatrixAt(0, m.makeTranslation(...hs.move));
+      hm.setColorAt(0, new Color(active === 'move' ? 0xffd27a : 0xffffff));
+      hm.setMatrixAt(1, m.makeTranslation(...hs.size));
+      hm.setColorAt(1, new Color(active === 'size' ? 0xffd27a : 0xff9a1a));
+      group.add(hm);
     }
     this.viewer.setComponentOverlay(this.componentId, 'path', group);
     this.onChange?.();

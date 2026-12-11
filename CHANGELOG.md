@@ -15,6 +15,14 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+### Aggiunto
+- Incastri: nuovo tipo **prolungamento del pezzo tagliato**. Il pezzo staccato (es. l'occhio) continua dentro l'altra parte con la forma del proprio contorno sulla faccia di taglio e si restringe verso la punta; la sede ha la stessa forma con il gioco. Regolabili lunghezza, rientro dal bordo, restringimento e tolleranze.
+- Taglio lungo la superficie: il cerchio/ellisse si può **spostare** (maniglia bianca al centro) e **allargare o restringere** (maniglia arancione sul bordo) trascinandoli nella scena, anche dopo averlo spostato.
+
+### Corretto
+- Incastri: dopo aver creato gli incastri la coppia di parti resta riconosciuta anche quando la faccia di taglio è coperta del tutto; cambiando selezione le anteprime vengono tolte dalla scena.
+- Messaggio del taglio rifiutato per intersezioni: suggerisce *Adatta a ellisse* / *Cerchio* per occhi, naso e musetto.
+
 ## [1.5.0] – 2026-12-11
 
 ### Aggiunto

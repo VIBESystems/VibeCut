@@ -205,3 +205,24 @@ export function fitShape(points: Vec3[], kind: 'circle' | 'ellipse', normalHint?
   const u = vectors[2];
   return { center: mean, normal: n, u, v: cross(n, u), ra: a, rb: b };
 }
+
+/**
+ * Sposta una forma su un nuovo centro: il piano si riadatta alla superficie nel nuovo punto
+ * (come `circleAt`), gli assi mantengono l'orientamento (proiettati sul nuovo piano) e le
+ * dimensioni restano quelle della forma.
+ */
+export function moveShape(s: PathShape, center: Vec3, q: SurfaceQuery): PathShape | null {
+  const fit = circleAt(center, (s.ra + s.rb) / 2, q, s.normal);
+  if (!fit) return null;
+  const n = fit.normal;
+  let u = sub(s.u, [n[0] * dot(s.u, n), n[1] * dot(s.u, n), n[2] * dot(s.u, n)]);
+  if (Math.hypot(u[0], u[1], u[2]) < 1e-6) u = fit.u;
+  u = norm(u);
+  return { center: fit.center, normal: n, u, v: cross(n, u), ra: s.ra, rb: s.rb };
+}
+
+/** Distanza di un punto dal centro della forma misurata nel suo piano. */
+export function planarDistance(s: PathShape, p: Vec3): number {
+  const d = sub(p, s.center);
+  return Math.hypot(dot(d, s.u), dot(d, s.v));
+}

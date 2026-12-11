@@ -105,7 +105,7 @@ registerOperation('surfaceCut', async (req, { store, manifold, progress }) => {
         (outside
           ? 'La superficie di taglio esce dal modello: succede in zone concave o sottili. Sposta il percorso in una zona più convessa (es. più lontano dall\'ascella) o rendilo più regolare.'
           : selfInt
-            ? 'La superficie di taglio attraversa la superficie del modello: il percorso è troppo frastagliato o passa in una zona molto stretta. Usa "Leviga" o sposta il percorso.'
+            ? 'La superficie di taglio attraversa la superficie del modello: il percorso è troppo frastagliato o passa in una zona molto stretta. Usa "Leviga" o sposta il percorso; per zone tonde (occhi, naso, musetto) usa "Adatta a ellisse" o la modalità Cerchio: un contorno liscio che non segue le incisioni passa quasi sempre.'
             : 'Verifica la mesh con "Analisi e riparazione".'),
     );
   }

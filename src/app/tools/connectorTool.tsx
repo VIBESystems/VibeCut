@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BufferGeometry, CanvasTexture, Euler, Float32BufferAttribute, Group, Line, LineBasicMaterial, Matrix4, Mesh, MeshStandardMaterial, Quaternion, Sprite, SpriteMaterial, Vector2, Vector3 } from 'three';
-import { connectorFrame, footprintRadius, taperScale, validateParams, type ConnectorParams, type ConnectorPlacement } from '../../engine/connectors';
+import { ShapeUtils, BufferGeometry, CanvasTexture, Euler, Float32BufferAttribute, Group, Line, LineBasicMaterial, Matrix4, Mesh, MeshStandardMaterial, Quaternion, Sprite, SpriteMaterial, Vector2, Vector3 } from 'three';
+import { connectorFrame, extensionProfile, footprintRadius, taperScale, validateParams, type ConnectorParams, type ConnectorPlacement } from '../../engine/connectors';
 import { autoLayout, clearanceAt } from '../../engine/connectorPlacement';
 import { makeFitTest } from './connectorFit';
 import type { Vec3 } from '../../engine/types';
@@ -34,7 +34,10 @@ function sharedFaces(ctx: ToolContext, a: ComponentDoc, b: ComponentDoc): CutFac
     }
     return near >= tot * 0.8;
   };
-  return fa.filter((f) => keys.has(f.key) && onSurface(oa.bvh, f) && onSurface(ob.bvh, fb.find((x) => x.key === f.key)!));
+  // parti già collegate da incastri: la faccia può essere coperta del tutto (es. prolungamento),
+  // la coppia resta valida senza il controllo "sulla superficie"
+  const linked = (a.meta?.connectors as ConnectorMeta | undefined)?.partner === b.id || (b.meta?.connectors as ConnectorMeta | undefined)?.partner === a.id;
+  return fa.filter((f) => keys.has(f.key) && (linked || (onSurface(oa.bvh, f) && onSurface(ob.bvh, fb.find((x) => x.key === f.key)!))));
 }
 
 /**
@@ -109,8 +112,65 @@ function profileGeometry(p: ConnectorParams, grow: number, z0: number, z1: numbe
   return geo;
 }
 
+/**
+ * Anteprima del prolungamento: prisma con il contorno della faccia (rientro e gioco
+ * approssimati scalando sul raggio equivalente), dalla quota del contorno alla punta.
+ */
+function extensionGeometry(p: ConnectorParams, grow: number, extra: number): BufferGeometry | null {
+  const poly = (p.profile ?? []).reduce<[number, number][]>((a, b) => (b.length > a.length ? b : a), []);
+  if (poly.length < 3 || !p.profileZ) return null;
+  let area = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const [x1, y1] = poly[i], [x2, y2] = poly[(i + 1) % poly.length];
+    area += (x1 * y2 - x2 * y1) / 2;
+  }
+  const R = Math.sqrt(Math.abs(area) / Math.PI);
+  if (!(R > 0)) return null;
+  const r0 = Math.max(0.05, R - (p.inset ?? 0));
+  const t = (p.taper ?? 0) / 100;
+  const [zMin, zDeep] = p.profileZ;
+  const tip = zDeep + p.height, zs = zDeep + (p.height * (p.taperStart ?? 50)) / 100;
+  const k = (r: number) => (r + grow) / R;
+  const levels: [number, number][] = [[zMin - 0.3, k(r0)], [zs, k(r0)], [tip, k(r0 * (1 - t))]];
+  if (extra > 0) levels.push([tip + extra, k(r0 * (1 - t))]);
+  const n = poly.length;
+  const pos: number[] = [];
+  const at = (l: number, i: number) => [poly[i][0] * levels[l][1], poly[i][1] * levels[l][1], levels[l][0]];
+  for (let l = 0; l + 1 < levels.length; l++)
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      pos.push(...at(l, i), ...at(l, j), ...at(l + 1, j), ...at(l, i), ...at(l + 1, j), ...at(l + 1, i));
+    }
+  const tris = ShapeUtils.triangulateShape(poly.map(([x, y]) => new Vector2(x, y)), []);
+  for (const [a, b, c] of tris) {
+    pos.push(...at(0, a), ...at(0, c), ...at(0, b));
+    const L = levels.length - 1;
+    pos.push(...at(L, a), ...at(L, b), ...at(L, c));
+  }
+  const geo = new BufferGeometry();
+  geo.setAttribute('position', new Float32BufferAttribute(pos, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
 function pinPreview(p: ConnectorParams, placements: ConnectorPlacement[]): Group {
   const g = new Group();
+  if (p.shape === 'extension') {
+    const pinMat = new MeshStandardMaterial({ color: 0xe6c86e, transparent: true, opacity: 0.85, depthTest: false, side: 2 });
+    const holeMat = new MeshStandardMaterial({ color: 0x4f8ff7, transparent: true, opacity: 0.25, depthTest: false, wireframe: true });
+    const pg = extensionGeometry(p, 0, 0), hg = extensionGeometry(p, p.tolerance, p.depthTolerance);
+    for (const pl of placements) {
+      const f = connectorFrame(pl, 0);
+      for (const [geo, mat] of [[pg, pinMat], [hg, holeMat]] as const) {
+        if (!geo) continue;
+        const m = new Mesh(geo.clone(), mat);
+        m.applyMatrix4(f);
+        m.renderOrder = 25;
+        g.add(m);
+      }
+    }
+    return g;
+  }
   const pinMat = new MeshStandardMaterial({ color: 0xe6c86e, transparent: true, opacity: 0.9, depthTest: false });
   const holeMat = new MeshStandardMaterial({ color: 0x4f8ff7, transparent: true, opacity: 0.25, depthTest: false, wireframe: true });
   for (const pl of placements) {
@@ -225,6 +285,7 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
   const components = useScene((s) => s.doc.components);
   const busy = useScene((s) => s.operations.length > 0);
   const viewRev = useScene((s) => s.viewRev);
+  const geomInfo = useScene((s) => s.geometryInfo);
   const [swap, setSwap] = useState(false);
   const [reverse, setReverse] = useState(false);
   // dopo l'eliminazione automatica degli incastri: nuova disposizione appena il viewer ha le geometrie di partenza
@@ -268,9 +329,18 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
   // incastri già creati su questa coppia con gli stessi ruoli (perno sulla parte P)
   const editing = existing && existing.partner === S?.id && existing.role === 'A';
   const errors = validateParams(params);
+  const isExt = params.shape === 'extension';
+  // prolungamento: profilo dalla faccia di taglio della parte col perno, asse = normale della faccia
+  const extData = useMemo(() => (isExt && face ? extensionProfile(face.positions, face.indices, face.normal) : null), [isExt, face?.key, P?.id, P?.geometryId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!isExt || !extData || !face) return;
+    setParams((p) => ({ ...p, profile: extData.profile, profileZ: extData.profileZ, rotation: 0, mode: 'malefemale' }));
+    setPlacements([{ point: extData.point, axis: face.normal }]);
+  }, [isExt, extData]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** verifica d'ingombro con i BVH delle due parti (null se non disponibili) */
   const fitTestFor = () => {
+    if (params.shape === 'extension') return null; // un solo prolungamento: verifica esatta alla creazione
     const oa = P ? ctx.viewer.getComponentObjects(P.id) : null, ob = S ? ctx.viewer.getComponentObjects(S.id) : null;
     return oa && ob && !errors.length ? makeFitTest(oa.bvh, ob.bvh, params) : null;
   };
@@ -281,7 +351,7 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
   }, [placements, params, P?.geometryId, S?.geometryId]); // eslint-disable-line react-hooks/exhaustive-deps
   // posizionamento automatico quando cambiano faccia o parametri d'ingombro
   const place = () => {
-    if (!face || !axis) return;
+    if (!face || !axis || params.shape === 'extension') return;
     const fr = footprintRadius(params);
     const fitTest = fitTestFor();
     const r = autoLayout(face, axis, {
@@ -336,7 +406,7 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
     // l'anteprima sta solo sulla parte col perno: dopo un cambio di ruolo va tolta dall'altra
     for (const k of ['connectors', 'connectorHandles']) ctx.viewer.setComponentOverlay(S.id, k, null);
     ctx.viewer.setComponentOverlay(P.id, 'connectors', placements.length && !errors.length ? pinPreview(params, placements) : null);
-    ctx.viewer.setComponentOverlay(P.id, 'connectorHandles', placements.length && !errors.length ? handlesOverlay(params, placements, activeHandle) : null);
+    ctx.viewer.setComponentOverlay(P.id, 'connectorHandles', placements.length && !errors.length && params.shape !== 'extension' ? handlesOverlay(params, placements, activeHandle) : null);
     const ob = ctx.viewer.getComponentObjects(S.id);
     // parte col perno sempre opaca (dopo "Inverti A / B" o il cambio di ruolo poteva restare trasparente)
     const oa0 = ctx.viewer.getComponentObjects(P.id);
@@ -390,7 +460,7 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
     const hovered = (e: PointerEvent): WidthHandle | null => {
       const oa = ctx.viewer.getComponentObjects(P.id);
       const { params: p, placements: pls } = live.current;
-      if (!oa || !pls.length || validateParams(p).length) return null;
+      if (!oa || !pls.length || validateParams(p).length || p.shape === 'extension') return null;
       const r = el().getBoundingClientRect();
       const m = new Vector2(e.clientX - r.left, e.clientY - r.top);
       let best: WidthHandle | null = null, bestD = 12; // px
@@ -486,6 +556,16 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
     };
   }, [clickMode, ctx, P?.id, S?.id, face?.key, axis?.join()]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // coppia cambiata o persa (selezione diversa): via le anteprime e ripristino del viewer
+  useEffect(() => {
+    if (!P || !S) return;
+    const ids = [P.id, S.id];
+    return () => {
+      for (const id of ids) for (const k of ['connectors', 'connectorHandles', 'connectorLabel']) ctx.viewer.setComponentOverlay(id, k, null);
+      ctx.models.refreshViewer();
+    };
+  }, [ctx, P?.id, S?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // uscita: ripristina il viewer dal documento
   useEffect(
     () => () => {
@@ -544,11 +624,34 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
       <h3>Tipo</h3>
       <div className="xform-grid two">
         <span>Forma</span>
-        <select value={params.shape} onChange={(e) => set('shape', e.target.value as ConnectorParams['shape'])}>
+        <select
+          value={params.shape}
+          onChange={(e) => {
+            const v = e.target.value as ConnectorParams['shape'];
+            if (v === 'extension' && A && B) {
+              // il perno va sul pezzo tagliato più piccolo (es. l'occhio), che si prolunga nell'altro
+              const vol = (c: ComponentDoc) => geomInfo[c.geometryId]?.stats.volume ?? 0;
+              const rev = vol(A) > vol(B);
+              // incastri già creati con il perno sull'altra parte: si eliminano (annullabile)
+              const m = A.meta?.connectors as ConnectorMeta | undefined;
+              if (m && m.partner === B.id && rev !== reverse) {
+                ctx.models.removeConnectors(A.id);
+                setResult(null);
+                setNotice('Gli incastri creati prima sono stati eliminati: controlla il prolungamento e premi "Crea incastri" (Annulla li ripristina).');
+              }
+              setReverse(rev);
+              setParams((p) => ({ ...p, shape: v, mode: 'malefemale', height: p.shape === 'extension' ? p.height : 3, inset: p.inset ?? 0.4 }));
+            } else {
+              // uscendo dal prolungamento la nuova disposizione parte dall'effetto sull'ingombro
+              setParams((p) => ({ ...p, shape: v, profile: undefined, profileZ: undefined }));
+            }
+          }}
+        >
           <option value="cylinder">perno cilindrico</option>
           <option value="cone">perno conico</option>
           <option value="rect">perno rettangolare</option>
           <option value="polygon">personalizzato (poligono)</option>
+          <option value="extension">prolungamento del pezzo tagliato</option>
         </select>
         <span>Incastro</span>
         <select
@@ -570,12 +673,24 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
         >
           <option value="malefemale">maschio su A / femmina su B</option>
           <option value="malefemaleB">maschio su B / femmina su A</option>
-          <option value="dowel">perno separato (sedi su A e B)</option>
+          {!isExt && <option value="dowel">perno separato (sedi su A e B)</option>}
         </select>
       </div>
       <h3>Dimensioni (mm)</h3>
+      {isExt && (
+        <p className="hint">
+          Il pezzo {pinL} si prolunga dentro {sockL} con la forma del suo contorno sulla faccia di taglio{extData ? '' : ' (contorno non disponibile)'}; la sede in {sockL} ha la stessa forma con il gioco.
+        </p>
+      )}
       <div className="xform-grid two">
-        {params.shape === 'rect' ? (
+        {isExt ? (
+          <>
+            <span title="Lunghezza del prolungamento oltre il punto più profondo della faccia di taglio">Lunghezza oltre il taglio</span>
+            <NumberField value={params.height} step={0.5} min={0.1} onCommit={(v) => set('height', v)} />
+            <span title="Il prolungamento è più stretto del contorno di questa misura: resta un bordo d'appoggio">Rientro dal bordo</span>
+            <NumberField value={params.inset ?? 0} step={0.1} min={0} onCommit={(v) => set('inset', v)} />
+          </>
+        ) : params.shape === 'rect' ? (
           <>
             {num('Larghezza', 'width')}
             {num('Profondità sezione', 'depth')}
@@ -585,9 +700,9 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
         )}
         {params.shape === 'cone' && num('Diametro punta', 'tipDiameter')}
         {params.shape === 'polygon' && num('Lati', 'sides', 1, 3)}
-        {num(`Altezza (in ${sockL})`, 'height')}
-        {num(params.mode === 'dowel' ? `Profondità in ${pinL}` : `Radice in ${pinL}`, 'baseDepth')}
-        {num('Smusso', 'chamfer', 0.05)}
+        {!isExt && num(`Altezza (in ${sockL})`, 'height')}
+        {!isExt && num(params.mode === 'dowel' ? `Profondità in ${pinL}` : `Radice in ${pinL}`, 'baseDepth')}
+        {!isExt && num('Smusso', 'chamfer', 0.05)}
         {params.shape !== 'cone' && (
           <>
             <span title="Riduzione della sezione in punta: il perno è pieno alla base e si restringe verso la fine dell'altezza">Restringimento in punta (%)</span>
@@ -602,7 +717,7 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
         )}
         {(params.shape === 'rect' || params.shape === 'polygon') && num('Rotazione (°)', 'rotation', 15, -360)}
       </div>
-      <p className="hint">Trascina le maniglie arancioni sui perni per allargarli o restringerli.</p>
+      {!isExt && <p className="hint">Trascina le maniglie arancioni sui perni per allargarli o restringerli.</p>}
       <h3>Tolleranze (mm)</h3>
       <div className="xform-grid two">
         {num('Gioco radiale', 'tolerance', 0.05)}
@@ -617,6 +732,7 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
         </button>
       </div>
       <p className="hint">La sede nella femmina è più larga del perno del gioco radiale (e più profonda del gioco in profondità), anche nel tratto che si restringe. Nessun valore è imposto: i suggerimenti impostano solo valori di partenza modificabili.</p>
+      {!isExt && (<>
       <h3>Posizione e orientamento</h3>
       <div className="xform-grid two">
         <span>Numero</span>
@@ -660,7 +776,8 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
           Svuota
         </button>
       </div>
-      {placements.map((pl, i) => (
+      </>)}
+      {!isExt && placements.map((pl, i) => (
         <div key={i} className="saved-path">
           <span>
             #{i + 1} · {pl.point.map((v) => fmt(v, 1)).join(', ')} · bordo {fmt(face ? clearanceAt(face, pl.axis, pl.point) : 0)} mm

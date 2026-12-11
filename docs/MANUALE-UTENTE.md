@@ -155,7 +155,9 @@ taglio che non deve essere piana.
    **Naviga** usa i tasti normali della vista.
    Modalità **Cerchio** (per occhi, bottoni, nasi…): clic sul centro e trascina per il raggio. Il cerchio è
    proiettato sulla superficie guardandola dalla tua direzione: anche su modelli molto irregolari (es.
-   generati con l'IA, a punti d'uncinetto) il contorno visto di fronte è un cerchio liscio. Poi regola
+   generati con l'IA, a punti d'uncinetto) il contorno visto di fronte è un cerchio liscio. Per spostarlo
+   trascina la **maniglia bianca** al centro; per allargarlo o restringerlo la **maniglia arancione** sul bordo
+   (funzionano anche in *Naviga*, e *Annulla punto* annulla ogni spostamento). Poi regola
    **Larghezza** e **Altezza** (mm) per farne un'ellisse. Hai già disegnato un percorso a mano attorno alla
    zona? **Adatta a cerchio** / **Adatta a ellisse** lo sostituiscono con la forma che meglio lo approssima.
 4. Strumenti del percorso: **Annulla punto**, **Ripeti**, rimuovi ultimo, svuota, **Chiudi percorso** /
@@ -185,7 +187,13 @@ Aggiunge perni e sedi sulle facce di taglio per riassemblare le parti stampate.
    **Inverti A / B** scambia le parti (A riceve il perno, B la sede); nella scena le etichette
    **A · perno** e **B · sede** indicano quale parte è quale.
 2. *Tipo*:
-   - **Forma**: perno cilindrico, perno conico, perno rettangolare, personalizzato (poligono a N lati);
+   - **Forma**: perno cilindrico, perno conico, perno rettangolare, personalizzato (poligono a N lati) oppure
+     **prolungamento del pezzo tagliato**: il pezzo staccato (es. l'occhio di un amigurumi) continua dentro
+     l'altra parte con la **forma del suo contorno** sulla faccia di taglio, restringendosi verso la punta; la
+     sede ha la stessa forma con il gioco. Il perno viene messo da solo sul pezzo più piccolo; regoli
+     **Lunghezza oltre il taglio** (oltre il punto più profondo della faccia), **Rientro dal bordo** (lascia un
+     bordo d'appoggio attorno al prolungamento), *Restringimento in punta* e le tolleranze. Niente maniglie né
+     posizioni: c'è un solo prolungamento, centrato sulla faccia;
    - **Incastro**: *maschio su A / femmina su B* (perno unito ad A), *maschio su B / femmina su A* (perno
      unito a B: etichette, anteprima e maniglie si aggiornano da soli) oppure *perno separato* (sedi su
      entrambe le parti e perni come componenti da stampare a parte). Se la coppia ha già incastri,
@@ -334,6 +342,7 @@ I progetti salvati nel browser non sono toccati dagli aggiornamenti.
 | La pagina non si apre scrivendo solo l'indirizzo IP | scrivi l'indirizzo completo con **http://** davanti (il browser prova https) |
 | Il modello è minuscolo o enorme | unità sbagliata: *Trasforma* → Converti unità della geometria in mm, oppure reimporta scegliendo l'unità |
 | "Il modello non è un solido chiuso e manifold" | *Analisi e riparazione* → Riparazione automatica; se non basta, Ricostruzione volumetrica |
+| Taglio attorno a naso e bocca (musetto) rifiutato | il percorso a mano corre sopra le incisioni della bocca: usa *Adatta a ellisse* o *Cerchio* e allarga la forma appena fuori dalle incisioni |
 | Il taglio lungo la superficie viene rifiutato | il percorso non circonda tutta la zona, si incrocia o è troppo frastagliato: chiudilo bene, usa *Leviga*; per occhi e zone tonde usa *Cerchio* (contorno liscio) e prova un diametro un po' più grande, appena fuori dal solco |
 | "Le due parti non condividono una faccia di taglio" | per gli incastri seleziona due parti ottenute dallo stesso taglio |
 | Incastro rifiutato ("la sede esce dalla parte") | usa **Posiziona automaticamente** (scarta i punti che escono), oppure riduci altezza, radice o diametro |

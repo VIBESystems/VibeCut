@@ -5,7 +5,7 @@
 import { BufferAttribute, BufferGeometry } from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
 import type { ConnectorParams } from '../src/engine/connectors';
-import { footprintRadius } from '../src/engine/connectors';
+import { extensionProfile, footprintRadius } from '../src/engine/connectors';
 import { autoLayout, autoPlace, clearanceAt } from '../src/engine/connectorPlacement';
 import { makeFitTest } from '../src/app/tools/connectorFit';
 import { initManifold } from '../src/engine/manifoldAdapter';
@@ -106,6 +106,28 @@ await T.step('1.2.2 – posizionamento automatico con verifica d\'ingombro: sedi
     out.push(`Ø${d}×${h + b} mm: senza verifica ${r1.ok ? 'accettati' : 'rifiutati'}, con verifica ${checked.points.length} accettati (${msPlain.toFixed(0)} → ${msChecked.toFixed(0)} ms)`);
   }
   return out.join(' · ');
+});
+
+await T.step('1.6.0 – prolungamento: il braccio staccato si prolunga nel busto con la forma della faccia di taglio', async () => {
+  // A = braccio (parte staccata) col perno, B = busto; asse dal braccio verso il busto
+  const axis = scData.cutFace.normal.map((v) => -v) as Vec3;
+  const prof = extensionProfile(scData.cutFace.positions, scData.cutFace.indices, axis)!;
+  assert(!!prof && prof.profile.length === 1 && prof.profile[0].length > 20, 'profilo');
+  const p: ConnectorParams = { ...base, shape: 'extension', height: 3, inset: 1.5, taper: 20, taperStart: 40, profile: prof.profile, profileZ: prof.profileZ };
+  const r = await conn(arm, body, [{ point: prof.point, axis }], p);
+  assert(r.ok, r.ok ? '' : r.message);
+  const [a2, b2] = r.out.geometries;
+  const ov = overlap(a2.mesh, b2.mesh);
+  assert(ov < 1e-3, `compenetrazione ${ov}`);
+  const pin = r.data.volumes.aAfter - r.data.volumes.aBefore, hole = r.data.volumes.bBefore - r.data.volumes.bAfter;
+  assert(pin > 0 && hole > pin, `perno ${pin} sede ${hole}`);
+  assert(r.data.analyses.every((d) => d.topology.closed && d.manifold.ok), 'parti non valide');
+  // senza rastremazione il perno è più grande; con rientro eccessivo errore esplicito
+  const r0 = await conn(arm, body, [{ point: prof.point, axis }], { ...p, taper: 0 });
+  assert(r0.ok && r0.data.volumes.aAfter - r0.data.volumes.aBefore > pin, 'rastremazione senza effetto');
+  const rBad = await conn(arm, body, [{ point: prof.point, axis }], { ...p, inset: 50 });
+  assert(!rBad.ok && /rientro/.test(rBad.message), rBad.ok ? 'accettato' : rBad.message);
+  return `profilo ${prof.profile[0].length} punti, faccia profonda ${(prof.profileZ[1] - prof.profileZ[0]).toFixed(2)} mm · perno +${pin.toFixed(1)} mm³, sede −${hole.toFixed(1)} mm³, compenetrazione ${ov.toExponential(1)}`;
 });
 
 // --- blocco tagliato con un piano: faccia planare ampia, per forme e parametri

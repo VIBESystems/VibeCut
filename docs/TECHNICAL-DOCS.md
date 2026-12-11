@@ -4,7 +4,8 @@
 
 | Data | Versione | Modifica |
 |---|---|---|
-| 2026-12-11 | 1.5.0 (non rilasciata) | Percorsi a forma (`src/path/pathShapes.ts`: `circleAt`, `fitShape`, `shapePath`), modalità Cerchio e forma modificabile in `SurfacePathEditor`; motore: membrana affondata (`capSurface` opzione `sag`, candidati in `cutEngine`) e contatti sul contorno (`findSelfIntersections` predicato `contact`), documentati in `GEOMETRY-ENGINE.md` (1.5.0); manuale cap. 7 e 13. |
+| 2026-12-11 | 1.6.0 (non rilasciata) | Incastri: `shape: 'extension'` (`ConnectorParams.profile` / `profileZ` / `inset`, `extensionSolid` = estrusione Manifold `CrossSection` con `offset` per rientro e gioco, perno ∩ modello originale; `extensionProfile()` ricava contorni e quote dalla faccia di taglio), anteprima `extensionGeometry`; coppia collegata riconosciuta senza controllo "sulla superficie" (`sharedFaces`); `pathShapes.moveShape` / `planarDistance` e maniglie centro/bordo in `SurfacePathEditor`; manuale cap. 7, 8 e 13. |
+| 2026-12-11 | 1.5.0 | Percorsi a forma (`src/path/pathShapes.ts`: `circleAt`, `fitShape`, `shapePath`), modalità Cerchio e forma modificabile in `SurfacePathEditor`; motore: membrana affondata (`capSurface` opzione `sag`, candidati in `cutEngine`) e contatti sul contorno (`findSelfIntersections` predicato `contact`), documentati in `GEOMETRY-ENGINE.md` (1.5.0); manuale cap. 7 e 13. |
 | 2026-12-11 | 1.4.2 | Incastri: al cambio di tipo `removeConnectors` sulla coppia e nuova disposizione al primo `viewRev` successivo (BVH delle geometrie di partenza); anteprima e maniglie tolte dalla parte con la sede. |
 | 2026-12-11 | 1.4.1 | Incastri: "maschio su B / femmina su A" solo nell'interfaccia (ruoli P/S in `connectorTool.tsx`, motore invariato: la parte P è la A del motore); ruolo riconosciuto da `meta.connectors.role`; `applyConnectors` sceglie le geometrie di partenza secondo il ruolo precedente. |
 | 2026-12-09 | 1.4.0 | Incastri: `ConnectorParams.taper` / `taperStart` (facoltativi, assenti = 0) e `taperScale()` in `engine/connectors.ts`; `profileSolid` costruisce il profilo a tratti (smussi + rastremazione); anteprima con lo stesso profilo (`profileGeometry`), etichette A/B (sprite) e maniglie di larghezza trascinabili (`pointerHandler`, `setToolMouse` solo sopra una maniglia) in `app/tools/connectorTool.tsx`; manuale cap. 8. |
@@ -186,7 +187,11 @@ perché una sequenza di aggiornamenti riavvia il servizio più volte in pochi se
 
 ## Changelog dell'applicazione
 
-### 1.5.0 – non rilasciata
+### 1.6.0 – non rilasciata
+- Aggiunto: incastro "prolungamento del pezzo tagliato"; cerchio/ellisse spostabile e ridimensionabile con maniglie.
+- Corretto: coppia di parti riconosciuta dopo un prolungamento; anteprime tolte al cambio di selezione; suggerimento per i tagli rifiutati su naso/musetto.
+
+### 1.5.0 – 2026-12-11
 - Aggiunto: taglio lungo la superficie con modalità Cerchio, ellisse regolabile e adattamento di un percorso a cerchio/ellisse.
 - Corretto: tagli attorno a elementi in rilievo con solco (membrana affondata); contatti di pochi micron sul contorno non più scambiati per auto-intersezioni.
 
