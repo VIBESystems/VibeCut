@@ -178,7 +178,8 @@ Aggiunge perni e sedi sulle facce di taglio per riassemblare le parti stampate.
    **A · perno** e **B · sede** indicano quale parte è quale.
 2. *Tipo*:
    - **Forma**: perno cilindrico, perno conico, perno rettangolare, personalizzato (poligono a N lati);
-   - **Incastro**: *maschio su A / femmina su B* (perno unito ad A) oppure *perno separato* (sedi su
+   - **Incastro**: *maschio su A / femmina su B* (perno unito ad A), *maschio su B / femmina su A* (perno
+     unito a B: etichette, anteprima e maniglie si aggiornano da soli) oppure *perno separato* (sedi su
      entrambe le parti e perni come componenti da stampare a parte).
 3. *Dimensioni (mm)*: diametro (o larghezza × profondità, lati), *Altezza (in B)*, *Radice in A* /
    *Profondità in A*, *Smusso*. **Restringimento in punta (%)** (cilindro, rettangolo, poligono; predefinito 15%):

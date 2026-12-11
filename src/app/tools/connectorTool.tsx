@@ -226,6 +226,7 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
   const busy = useScene((s) => s.operations.length > 0);
   const viewRev = useScene((s) => s.viewRev);
   const [swap, setSwap] = useState(false);
+  const [reverse, setReverse] = useState(false);
   const [params, setParams] = useState<ConnectorParams>(DEFAULTS);
   const [count, setCount] = useState(2);
   const [autoCount, setAutoCount] = useState(true);
@@ -252,24 +253,29 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
   const partner = useMemo(() => (single ? findPartner(ctx, single, components) : undefined), [ctx, single?.id, single?.geometryId, components, viewRev]); // eslint-disable-line react-hooks/exhaustive-deps
   const pair = selection.length === 2 ? (selection.map((id) => components.find((c) => c.id === id)).filter(Boolean) as ComponentDoc[]) : single && partner ? [single, partner] : [];
   const [A, B] = pair.length === 2 ? (swap ? [pair[1], pair[0]] : pair) : [undefined, undefined];
-  const faces = useMemo(() => (A && B ? sharedFaces(ctx, A, B) : []), [ctx, A?.id, B?.id, A?.geometryId, B?.geometryId, viewRev]); // eslint-disable-line react-hooks/exhaustive-deps
+  // ruoli: P = parte che riceve il perno (A del motore), S = parte con la sede.
+  // "maschio su B / femmina su A" scambia solo i ruoli: A e B restano le stesse parti
+  const [P, S] = reverse && params.mode !== 'dowel' ? [B, A] : [A, B];
+  const pinL = P && P === B ? 'B' : 'A', sockL = pinL === 'A' ? 'B' : 'A';
+  const faces = useMemo(() => (P && S ? sharedFaces(ctx, P, S) : []), [ctx, P?.id, S?.id, P?.geometryId, S?.geometryId, viewRev]); // eslint-disable-line react-hooks/exhaustive-deps
   const face = faces[Math.min(faceIdx, faces.length - 1)];
-  const partnerFace = face && B ? ((B.meta?.cutFaces as CutFaceMeta[]).find((f) => f.key === face.key) ?? null) : null;
+  const partnerFace = face && S ? ((S.meta?.cutFaces as CutFaceMeta[]).find((f) => f.key === face.key) ?? null) : null;
   const axis: Vec3 | null = face ? (axisMode === 'face' ? face.normal : normalFromAngles(tilt.tilt, tilt.az)) : null;
-  const existing = A?.meta?.connectors as ConnectorMeta | undefined;
-  const editing = existing && existing.partner === B?.id;
+  const existing = P?.meta?.connectors as ConnectorMeta | undefined;
+  // incastri già creati su questa coppia con gli stessi ruoli (perno sulla parte P)
+  const editing = existing && existing.partner === S?.id && existing.role === 'A';
   const errors = validateParams(params);
 
   /** verifica d'ingombro con i BVH delle due parti (null se non disponibili) */
   const fitTestFor = () => {
-    const oa = A ? ctx.viewer.getComponentObjects(A.id) : null, ob = B ? ctx.viewer.getComponentObjects(B.id) : null;
+    const oa = P ? ctx.viewer.getComponentObjects(P.id) : null, ob = S ? ctx.viewer.getComponentObjects(S.id) : null;
     return oa && ob && !errors.length ? makeFitTest(oa.bvh, ob.bvh, params) : null;
   };
   // incastri che (secondo la verifica rapida) escono dal pezzo
   const outside = useMemo(() => {
     const f = fitTestFor();
     return f ? placements.map((pl) => !f(pl.point, pl.axis)) : placements.map(() => false);
-  }, [placements, params, A?.geometryId, B?.geometryId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [placements, params, P?.geometryId, S?.geometryId]); // eslint-disable-line react-hooks/exhaustive-deps
   // posizionamento automatico quando cambiano faccia o parametri d'ingombro
   const place = () => {
     if (!face || !axis) return;
@@ -278,7 +284,7 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
     const r = autoLayout(face, axis, {
       fits: fitTest ? (p) => fitTest(p, axis) : undefined,
       count: autoCount ? 'auto' : count,
-      direction: layoutDirection(layout, face.normal, A!.transform.rotation),
+      direction: layoutDirection(layout, face.normal, P!.transform.rotation),
       minClearance: edge + fr,
       minSpacing: 2 * fr + 0.4,
       partnerFace: partnerFace ?? undefined,
@@ -287,6 +293,14 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
     if (autoCount) setCount(Math.max(1, r.count));
     setMsg(r.warnings.join(' ') || null);
   };
+  // incastri esistenti: ruoli dal documento (perno su B → "maschio su B / femmina su A")
+  useEffect(() => {
+    const m = A?.meta?.connectors as ConnectorMeta | undefined;
+    if (!A || !B || !m || m.partner !== B.id) return;
+    if (m.params.mode === 'dowel') {
+      if (m.role === 'B') setSwap((v) => !v);
+    } else setReverse(m.role === 'B');
+  }, [A?.id, B?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (editing && existing) {
       // incastri salvati prima della rastremazione: perni dritti (taper assente = 0)
@@ -296,7 +310,7 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
       setAutoCount(false);
       skipLayout.current = true; // i valori caricati non devono ricalcolare la disposizione salvata
     } else place();
-  }, [face?.key, A?.id, B?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [face?.key, P?.id, S?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // nuova disposizione quando cambiano numero, allineamento o ingombro (non per incastri già creati)
   const lastLayout = useRef('');
   useEffect(() => {
@@ -308,14 +322,14 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
     lastLayout.current = key;
   }, [autoCount, count, layout, edge, params, axisMode, tilt]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // anteprima: perni (oro) e sedi (blu) nella parte A; B trasparente; vista esplosa
+  // anteprima: perni (oro) e sedi (blu) sulla parte col perno; parte con la sede trasparente; vista esplosa
   useEffect(() => {
-    if (!A || !B) return;
-    ctx.viewer.setComponentOverlay(A.id, 'connectors', placements.length && !errors.length ? pinPreview(params, placements) : null);
-    ctx.viewer.setComponentOverlay(A.id, 'connectorHandles', placements.length && !errors.length ? handlesOverlay(params, placements, activeHandle) : null);
-    const ob = ctx.viewer.getComponentObjects(B.id);
-    // A sempre opaca (dopo "Inverti A / B" poteva restare trasparente)
-    const oa0 = ctx.viewer.getComponentObjects(A.id);
+    if (!P || !S) return;
+    ctx.viewer.setComponentOverlay(P.id, 'connectors', placements.length && !errors.length ? pinPreview(params, placements) : null);
+    ctx.viewer.setComponentOverlay(P.id, 'connectorHandles', placements.length && !errors.length ? handlesOverlay(params, placements, activeHandle) : null);
+    const ob = ctx.viewer.getComponentObjects(S.id);
+    // parte col perno sempre opaca (dopo "Inverti A / B" o il cambio di ruolo poteva restare trasparente)
+    const oa0 = ctx.viewer.getComponentObjects(P.id);
     if (oa0) {
       const ma = oa0.mesh.material as MeshStandardMaterial;
       if (ma.transparent) {
@@ -324,7 +338,7 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
         ma.depthWrite = true;
         ma.needsUpdate = true;
       }
-      oa0.group.position.set(...A.transform.position);
+      oa0.group.position.set(...P.transform.position);
     }
     if (ob) {
       const m = ob.mesh.material as MeshStandardMaterial;
@@ -332,38 +346,39 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
       m.opacity = ghostB ? 0.35 : 1;
       m.depthWrite = !ghostB;
       m.needsUpdate = true;
-      const oa = ctx.viewer.getComponentObjects(A.id);
+      const oa = ctx.viewer.getComponentObjects(P.id);
       if (oa && axis && face) {
         // spostamento lungo l'asse (spazio mondo) senza modificare il documento
-        const base = new Vector3(...B.transform.position);
+        const base = new Vector3(...S.transform.position);
         const dir = new Vector3(...axis).transformDirection(oa.group.matrixWorld);
         ob.group.position.copy(base).addScaledVector(dir, explode);
         ob.group.updateMatrixWorld(true);
       }
     }
-  }, [ctx, A?.id, B?.id, placements, params, ghostB, explode, viewRev, activeHandle]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ctx, P?.id, S?.id, placements, params, ghostB, explode, viewRev, activeHandle]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // etichette "A · perno" e "B · sede" nella scena (seguono "Inverti A / B" e la vista esplosa)
+  // etichette "A · perno" / "B · sede" (o viceversa) nella scena: seguono ruoli, "Inverti A / B" e vista esplosa
   useEffect(() => {
-    if (!A || !B) return;
-    for (const c of components) if (c.id !== A.id && c.id !== B.id) ctx.viewer.setComponentOverlay(c.id, 'connectorLabel', null);
-    ctx.viewer.setComponentOverlay(A.id, 'connectorLabel', partLabel(ctx, A.id, 'A · perno', '#b8901e'));
-    ctx.viewer.setComponentOverlay(B.id, 'connectorLabel', partLabel(ctx, B.id, 'B · sede', '#2f6fd6'));
-  }, [ctx, A?.id, B?.id, A?.geometryId, B?.geometryId, viewRev]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!P || !S) return;
+    for (const c of components) if (c.id !== P.id && c.id !== S.id) ctx.viewer.setComponentOverlay(c.id, 'connectorLabel', null);
+    const dowel = params.mode === 'dowel';
+    ctx.viewer.setComponentOverlay(P.id, 'connectorLabel', partLabel(ctx, P.id, `${pinL} · ${dowel ? 'sede' : 'perno'}`, dowel ? '#2f6fd6' : '#b8901e'));
+    ctx.viewer.setComponentOverlay(S.id, 'connectorLabel', partLabel(ctx, S.id, `${sockL} · sede`, '#2f6fd6'));
+  }, [ctx, P?.id, S?.id, P?.geometryId, S?.geometryId, viewRev, params.mode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // maniglie: trascinandole si allarga o restringe la sezione dei perni in tempo reale
   useEffect(() => {
-    if (clickMode || !A) return;
+    if (clickMode || !P) return;
     const el = () => ctx.viewer.renderer.domElement;
     const frameWorld = (i: number) => {
-      const oa = ctx.viewer.getComponentObjects(A.id);
+      const oa = ctx.viewer.getComponentObjects(P.id);
       const { params: p, placements: pls } = live.current;
       if (!oa || !pls[i]) return null;
       oa.group.updateMatrixWorld(true);
       return new Matrix4().multiplyMatrices(oa.group.matrixWorld, connectorFrame(pls[i], p.rotation));
     };
     const hovered = (e: PointerEvent): WidthHandle | null => {
-      const oa = ctx.viewer.getComponentObjects(A.id);
+      const oa = ctx.viewer.getComponentObjects(P.id);
       const { params: p, placements: pls } = live.current;
       if (!oa || !pls.length || validateParams(p).length) return null;
       const r = el().getBoundingClientRect();
@@ -428,22 +443,22 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
       el().style.cursor = '';
       setActiveHandle(null);
     };
-  }, [clickMode, ctx, A?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [clickMode, ctx, P?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // click sulla faccia di taglio di A (con B nascosta) per aggiungere un incastro
+  // click sulla faccia di taglio della parte col perno (con l'altra nascosta) per aggiungere un incastro
   useEffect(() => {
-    if (!clickMode || !A || !face || !axis) return;
-    const ob = B ? ctx.viewer.getComponentObjects(B.id) : null;
+    if (!clickMode || !P || !face || !axis) return;
+    const ob = S ? ctx.viewer.getComponentObjects(S.id) : null;
     if (ob) ob.group.visible = false;
     ctx.viewer.setToolMouse(true);
     ctx.viewer.pointerHandler = {
       down: (e) => {
         if (e.button !== 0) return false;
-        const h = ctx.viewer.pick(e.clientX, e.clientY, A.id);
+        const h = ctx.viewer.pick(e.clientX, e.clientY, P.id);
         if (!h) return true;
         const p: Vec3 = [h.localPoint.x, h.localPoint.y, h.localPoint.z];
         const clr = clearanceAt(face, axis, p);
-        if (clr <= 0) setMsg('Il punto non è sulla faccia di taglio: fai clic sulla superficie tagliata della parte A.');
+        if (clr <= 0) setMsg(`Il punto non è sulla faccia di taglio: fai clic sulla superficie tagliata della parte ${pinL}.`);
         else {
           if (clr < edge + footprintRadius(params)) setMsg(`Attenzione: incastro a ${fmt(clr)} mm dal bordo (richiesti ${fmt(edge + footprintRadius(params))}). La verifica lo rifiuterà se la sede esce dalla parte.`);
           else setMsg(null);
@@ -459,7 +474,7 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
       ctx.viewer.setToolMouse(false);
       if (ob) ob.group.visible = true;
     };
-  }, [clickMode, ctx, A?.id, B?.id, face?.key, axis?.join()]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [clickMode, ctx, P?.id, S?.id, face?.key, axis?.join()]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // uscita: ripristina il viewer dal documento
   useEffect(
@@ -475,9 +490,9 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
 
   const set = <K extends keyof ConnectorParams>(k: K, v: ConnectorParams[K]) => setParams((p) => ({ ...p, [k]: v }));
   const apply = async () => {
-    if (!A || !B) return;
+    if (!P || !S) return;
     setResult(null);
-    const r = await ctx.models.applyConnectors(A.id, B.id, placements, params);
+    const r = await ctx.models.applyConnectors(P.id, S.id, placements, params);
     if (r) {
       setResult(r.data as unknown as ConnectorData);
       setExplode(0);
@@ -494,9 +509,9 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
   return (
     <div className="tool-options">
       <div className="info-line">
-        <b>A</b> (perno): {A!.name}
+        <b>A</b> ({params.mode !== 'dowel' && pinL === 'A' ? 'perno' : 'sede'}): {A!.name}
         <br />
-        <b>B</b> (sede): {B!.name}
+        <b>B</b> ({params.mode !== 'dowel' && pinL === 'B' ? 'perno' : 'sede'}): {B!.name}
       </div>
       <div className="btn-row">
         <button onClick={() => setSwap(!swap)}>Inverti A / B</button>
@@ -513,7 +528,7 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
       {single && partner && <p className="hint">Parte compagna trovata automaticamente dalla faccia di taglio.</p>}
       <p className="hint">
         Faccia di taglio comune: {fmt(face!.area, 1)} mm² · perni perpendicolari alla faccia
-        {face && axisMode === 'face' ? ` (${axisLabel(face.normal, A!.transform.rotation)})` : ''}.
+        {face && axisMode === 'face' ? ` (${axisLabel(face.normal, P!.transform.rotation)})` : ''}.
       </p>
       <h3>Tipo</h3>
       <div className="xform-grid two">
@@ -525,8 +540,16 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
           <option value="polygon">personalizzato (poligono)</option>
         </select>
         <span>Incastro</span>
-        <select value={params.mode} onChange={(e) => set('mode', e.target.value as ConnectorParams['mode'])}>
+        <select
+          value={params.mode === 'dowel' ? 'dowel' : reverse ? 'malefemaleB' : 'malefemale'}
+          onChange={(e) => {
+            const v = e.target.value;
+            setReverse(v === 'malefemaleB');
+            set('mode', v === 'dowel' ? 'dowel' : 'malefemale');
+          }}
+        >
           <option value="malefemale">maschio su A / femmina su B</option>
+          <option value="malefemaleB">maschio su B / femmina su A</option>
           <option value="dowel">perno separato (sedi su A e B)</option>
         </select>
       </div>
@@ -542,8 +565,8 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
         )}
         {params.shape === 'cone' && num('Diametro punta', 'tipDiameter')}
         {params.shape === 'polygon' && num('Lati', 'sides', 1, 3)}
-        {num('Altezza (in B)', 'height')}
-        {num(params.mode === 'dowel' ? 'Profondità in A' : 'Radice in A', 'baseDepth')}
+        {num(`Altezza (in ${sockL})`, 'height')}
+        {num(params.mode === 'dowel' ? `Profondità in ${pinL}` : `Radice in ${pinL}`, 'baseDepth')}
         {num('Smusso', 'chamfer', 0.05)}
         {params.shape !== 'cone' && (
           <>
@@ -551,7 +574,7 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
             <NumberField value={params.taper ?? 0} step={5} min={0} max={60} decimals={0} onCommit={(v) => set('taper', v)} />
             {(params.taper ?? 0) > 0 && (
               <>
-                <span title="Quota da cui il perno inizia a restringersi, in % dell'altezza in B">Inizio restringimento (% altezza)</span>
+                <span title="Quota da cui il perno inizia a restringersi, in % dell'altezza nella sede">Inizio restringimento (% altezza)</span>
                 <NumberField value={params.taperStart ?? 50} step={10} min={0} max={95} decimals={0} onCommit={(v) => set('taperStart', v)} />
               </>
             )}
@@ -610,7 +633,7 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
         <button onClick={place} disabled={!!errors.length}>
           Posiziona automaticamente
         </button>
-        <button className={clickMode ? 'on-btn' : ''} onClick={() => setClickMode(!clickMode)} title="Nasconde B: fai clic sulla faccia tagliata di A">
+        <button className={clickMode ? 'on-btn' : ''} onClick={() => setClickMode(!clickMode)} title={`Nasconde ${sockL}: fai clic sulla faccia tagliata di ${pinL}`}>
           {clickMode ? 'Fine aggiunta' : 'Aggiungi con clic'}
         </button>
         <button onClick={() => setPlacements([])} disabled={!placements.length}>
@@ -630,7 +653,7 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
       ))}
       <h3>Anteprima</h3>
       <label className="check small">
-        <input type="checkbox" checked={ghostB} onChange={(e) => setGhostB(e.target.checked)} /> parte B trasparente
+        <input type="checkbox" checked={ghostB} onChange={(e) => setGhostB(e.target.checked)} /> parte {sockL} trasparente
       </label>
       <label className="field">
         Vista esplosa: {fmt(explode, 1)} mm
@@ -643,7 +666,7 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
           {editing ? 'Aggiorna incastri' : 'Crea incastri'} ({placements.length})
         </button>
         {existing && (
-          <button disabled={busy} onClick={() => ctx.models.removeConnectors(A!.id)}>
+          <button disabled={busy} onClick={() => ctx.models.removeConnectors(P!.id)}>
             Elimina incastri
           </button>
         )}
@@ -655,8 +678,8 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
             {result.checks.length} incastri creati{result.dowelCount ? ` e ${result.dowelCount} perni separati` : ''}: sedi interne alle parti, nessuna interferenza nell'assemblaggio.
           </div>
           <ul className="steps">
-            <li>A: {fmt(result.volumes.aBefore)} → {fmt(result.volumes.aAfter)} mm³</li>
-            <li>B: {fmt(result.volumes.bBefore)} → {fmt(result.volumes.bAfter)} mm³</li>
+            <li>{pinL}: {fmt(result.volumes.aBefore)} → {fmt(result.volumes.aAfter)} mm³</li>
+            <li>{sockL}: {fmt(result.volumes.bBefore)} → {fmt(result.volumes.bAfter)} mm³</li>
             {result.checks.map((c) => (
               <li key={c.index}>
                 Incastro {c.index + 1}: interferenza {c.interference.toExponential(1)} mm³, sede nel vuoto {fmt(Math.max(c.holeOutsideA, c.holeOutsideB), 3)} mm³

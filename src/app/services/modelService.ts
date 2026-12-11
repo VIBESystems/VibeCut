@@ -656,8 +656,10 @@ export class ModelService {
     if (!A || !B) return null;
     const prev = A.meta?.connectors as ConnectorMeta | undefined;
     const same = prev && prev.partner === bId;
-    const baseA = same ? prev.baseA : A.geometryId;
-    const baseB = same ? prev.baseB : B.geometryId;
+    // prev.baseA/baseB sono le geometrie di partenza della parte col perno e di quella con la
+    // sede: se i ruoli si sono scambiati ("maschio su B / femmina su A") vanno scambiate
+    const baseA = same ? (prev.role === 'A' ? prev.baseA : prev.baseB) : A.geometryId;
+    const baseB = same ? (prev.role === 'A' ? prev.baseB : prev.baseA) : B.geometryId;
     const oldDowels = same ? prev.dowels : [];
     return this.runOperation(`${same ? 'Modifica' : 'Crea'} incastri: ${A.name} ↔ ${B.name}`, { type: 'connectors', geometryA: baseA, geometryB: baseB, placements, params }, (doc, geoms) => {
       const [ga, gb, ...gd] = geoms;

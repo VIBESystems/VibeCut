@@ -4,7 +4,8 @@
 
 | Data | Versione | Modifica |
 |---|---|---|
-| 2026-12-09 | 1.4.0 (non rilasciata) | Incastri: `ConnectorParams.taper` / `taperStart` (facoltativi, assenti = 0) e `taperScale()` in `engine/connectors.ts`; `profileSolid` costruisce il profilo a tratti (smussi + rastremazione); anteprima con lo stesso profilo (`profileGeometry`), etichette A/B (sprite) e maniglie di larghezza trascinabili (`pointerHandler`, `setToolMouse` solo sopra una maniglia) in `app/tools/connectorTool.tsx`; manuale cap. 8. |
+| 2026-12-11 | 1.4.1 (non rilasciata) | Incastri: "maschio su B / femmina su A" solo nell'interfaccia (ruoli P/S in `connectorTool.tsx`, motore invariato: la parte P è la A del motore); ruolo riconosciuto da `meta.connectors.role`; `applyConnectors` sceglie le geometrie di partenza secondo il ruolo precedente. |
+| 2026-12-09 | 1.4.0 | Incastri: `ConnectorParams.taper` / `taperStart` (facoltativi, assenti = 0) e `taperScale()` in `engine/connectors.ts`; `profileSolid` costruisce il profilo a tratti (smussi + rastremazione); anteprima con lo stesso profilo (`profileGeometry`), etichette A/B (sprite) e maniglie di larghezza trascinabili (`pointerHandler`, `setToolMouse` solo sopra una maniglia) in `app/tools/connectorTool.tsx`; manuale cap. 8. |
 | 2026-12-07 | 1.3.0 | Taglio planare limitato: `PlaneRegion` (centro + semiassi, coordinate (a, b) invarianti per trasformazioni affini) in `engine/planeCut.ts`; split + decompose, poi riunione con `Manifold.add` dei pezzi separati da sezioni fuori zona (union-find, corrispondenza delle facce di taglio per punto interno); facce di taglio con `side` per pezzo; `worldRegionToLocal`/`planeBasis` in `model/planeMath.ts`; manuale cap. 6. |
 | 2026-12-07 | 1.2.2 | Incastri: verifica d'ingombro rapida (`app/tools/connectorFit.ts`, parità dei raggi sui BVH di A e B) usata da `autoLayout({ fits })` e per segnalare le posizioni manuali; manuale cap. 8 e 13. |
 | 2026-12-07 | 1.2.1 | Import 3MF: suddivisione dei triangoli dipinti in parte solo con `splitPartialPaint` (predefinito: colore prevalente, geometria invariata); opzione nel pannello Importazione; manuale cap. 9 e 13. |
@@ -183,7 +184,11 @@ perché una sequenza di aggiornamenti riavvia il servizio più volte in pochi se
 
 ## Changelog dell'applicazione
 
-### 1.4.0 – non rilasciata
+### 1.4.1 – non rilasciata
+- Aggiunto: opzione d'incastro *maschio su B / femmina su A*.
+- Corretto: ricalcolo degli incastri esistenti dopo lo scambio dei ruoli.
+
+### 1.4.0 – 2026-12-09
 - Aggiunto: incastri con etichette A/B nella scena, perni rastremati verso la punta (sede con gioco costante), maniglie per allargare o restringere i perni trascinandole.
 
 ### 1.3.0 – 2026-12-07

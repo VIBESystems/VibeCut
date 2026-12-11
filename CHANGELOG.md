@@ -15,6 +15,12 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+### Aggiunto
+- Incastri: nuova opzione **maschio su B / femmina su A**. Il perno passa sull'altra parte senza scambiare le parti: etichette nella scena, anteprima, posizioni proposte, campi (*Altezza in A*, *Radice in B*…) e maniglie si aggiornano da soli. Riaprendo incastri creati così, l'opzione viene riconosciuta e resta modificabile.
+
+### Corretto
+- Incastri: modificando incastri esistenti dopo aver scambiato i ruoli, il ricalcolo ripartiva dalla geometria sbagliata.
+
 ## [1.4.0] – 2026-12-09
 
 ### Aggiunto
