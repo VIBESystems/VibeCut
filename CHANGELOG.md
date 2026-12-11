@@ -15,6 +15,8 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+## [1.4.2] – 2026-12-11
+
 ### Corretto
 - Incastri: cambiando tipo (es. da *maschio su A / femmina su B* a *maschio su B / femmina su A*) l'anteprima dei perni vecchi restava visibile sopra quella nuova. Ora resta solo la nuova, modificabile anche con le maniglie.
 - Incastri: se la coppia aveva già incastri creati, cambiando tipo il perno vecchio restava nella geometria. Ora gli incastri esistenti vengono eliminati in automatico (si ripristinano con Annulla) e i nuovi perni vengono riproposti con le dimensioni impostate.
