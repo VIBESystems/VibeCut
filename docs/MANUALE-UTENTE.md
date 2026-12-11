@@ -180,7 +180,9 @@ Aggiunge perni e sedi sulle facce di taglio per riassemblare le parti stampate.
    - **Forma**: perno cilindrico, perno conico, perno rettangolare, personalizzato (poligono a N lati);
    - **Incastro**: *maschio su A / femmina su B* (perno unito ad A), *maschio su B / femmina su A* (perno
      unito a B: etichette, anteprima e maniglie si aggiornano da soli) oppure *perno separato* (sedi su
-     entrambe le parti e perni come componenti da stampare a parte).
+     entrambe le parti e perni come componenti da stampare a parte). Se la coppia ha già incastri,
+     cambiando tipo vengono eliminati (Annulla li ripristina) e i nuovi perni vengono riproposti con le
+     stesse dimensioni: controllali e premi **Crea incastri**.
 3. *Dimensioni (mm)*: diametro (o larghezza × profondità, lati), *Altezza (in B)*, *Radice in A* /
    *Profondità in A*, *Smusso*. **Restringimento in punta (%)** (cilindro, rettangolo, poligono; predefinito 15%):
    il perno è pieno alla base e si restringe verso la fine dell'altezza a partire da **Inizio restringimento

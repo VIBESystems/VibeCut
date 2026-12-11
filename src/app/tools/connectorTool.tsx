@@ -227,6 +227,9 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
   const viewRev = useScene((s) => s.viewRev);
   const [swap, setSwap] = useState(false);
   const [reverse, setReverse] = useState(false);
+  // dopo l'eliminazione automatica degli incastri: nuova disposizione appena il viewer ha le geometrie di partenza
+  const relayoutAfterSync = useRef(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const [params, setParams] = useState<ConnectorParams>(DEFAULTS);
   const [count, setCount] = useState(2);
   const [autoCount, setAutoCount] = useState(true);
@@ -311,6 +314,11 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
       skipLayout.current = true; // i valori caricati non devono ricalcolare la disposizione salvata
     } else place();
   }, [face?.key, P?.id, S?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!relayoutAfterSync.current) return;
+    relayoutAfterSync.current = false;
+    place();
+  }, [viewRev]); // eslint-disable-line react-hooks/exhaustive-deps
   // nuova disposizione quando cambiano numero, allineamento o ingombro (non per incastri già creati)
   const lastLayout = useRef('');
   useEffect(() => {
@@ -325,6 +333,8 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
   // anteprima: perni (oro) e sedi (blu) sulla parte col perno; parte con la sede trasparente; vista esplosa
   useEffect(() => {
     if (!P || !S) return;
+    // l'anteprima sta solo sulla parte col perno: dopo un cambio di ruolo va tolta dall'altra
+    for (const k of ['connectors', 'connectorHandles']) ctx.viewer.setComponentOverlay(S.id, k, null);
     ctx.viewer.setComponentOverlay(P.id, 'connectors', placements.length && !errors.length ? pinPreview(params, placements) : null);
     ctx.viewer.setComponentOverlay(P.id, 'connectorHandles', placements.length && !errors.length ? handlesOverlay(params, placements, activeHandle) : null);
     const ob = ctx.viewer.getComponentObjects(S.id);
@@ -494,6 +504,7 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
     setResult(null);
     const r = await ctx.models.applyConnectors(P.id, S.id, placements, params);
     if (r) {
+      setNotice(null);
       setResult(r.data as unknown as ConnectorData);
       setExplode(0);
       setMsg(null);
@@ -544,6 +555,15 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
           value={params.mode === 'dowel' ? 'dowel' : reverse ? 'malefemaleB' : 'malefemale'}
           onChange={(e) => {
             const v = e.target.value;
+            // incastri già creati su questa coppia: si eliminano (annullabile) e si ripropongono i
+            // perni con il nuovo tipo, mantenendo le dimensioni impostate
+            const m = A?.meta?.connectors as ConnectorMeta | undefined;
+            if (A && B && m && m.partner === B.id) {
+              ctx.models.removeConnectors(A.id);
+              relayoutAfterSync.current = true;
+              setResult(null);
+              setNotice('Gli incastri creati prima sono stati eliminati: controlla i nuovi perni e premi "Crea incastri" (Annulla li ripristina).');
+            } else setNotice(null);
             setReverse(v === 'malefemaleB');
             set('mode', v === 'dowel' ? 'dowel' : 'malefemale');
           }}
@@ -660,6 +680,7 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
         <input type="range" min={0} max={Math.max(10, params.height * 4)} step={0.1} value={explode} onChange={(e) => setExplode(Number(e.target.value))} />
       </label>
       {errors.length > 0 && <div className="verdict-box bad">{errors.join(' ')}</div>}
+      {notice && <div className="verdict-box unk">{notice}</div>}
       {msg && <div className="verdict-box unk">{msg}</div>}
       <div className="btn-row">
         <button className="btn primary" disabled={busy || !placements.length || !!errors.length} onClick={apply}>
