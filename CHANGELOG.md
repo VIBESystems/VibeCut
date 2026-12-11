@@ -15,6 +15,8 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+## [1.5.0] – 2026-12-11
+
 ### Aggiunto
 - Taglio lungo la superficie: modalità **Cerchio** (clic sul centro + trascina per il raggio) per occhi, bottoni, nasi… Il contorno è proiettato sulla superficie dalla direzione di vista: liscio anche su modelli molto irregolari (generati con l'IA, a punti d'uncinetto). **Larghezza** e **Altezza** trasformano il cerchio in un'ellisse.
 - **Adatta a cerchio** / **Adatta a ellisse**: sostituiscono un percorso disegnato a mano con la forma che meglio lo approssima.
