@@ -181,7 +181,7 @@ export function cutMeshAlongPath(input: IndexedMesh, path: SurfacePoint[], opts:
   }
   // la normale media della superficie lungo un anello attorno a un arto tende a
   // annullarsi; se è significativa indica la direzione "fuori" dalla zona racchiusa
-  const candidates: { label: string; normal?: Vec3 }[] = [{ label: 'Newell/PCA' }];
+  const candidates: { label: string; normal?: Vec3; sag?: { direction: Vec3; depth: number } }[] = [{ label: 'Newell/PCA' }];
   if (Math.hypot(...surfN) > 1e-6 * loop.length) candidates.push({ label: 'normale della superficie', normal: surfN });
   candidates.push({ label: 'PCA', normal: pcaNormal(loopPos) });
   {
@@ -191,6 +191,22 @@ export function cutMeshAlongPath(input: IndexedMesh, path: SurfacePoint[], opts:
       const a = Math.sign(nw[0] * surfN[0] + nw[1] * surfN[1] + nw[2] * surfN[2]) || 1;
       candidates.push({ label: 'Newell + superficie', normal: [nw[0] + (a * surfN[0]) / ln, nw[1] + (a * surfN[1]) / ln, nw[2] + (a * surfN[2]) / ln] });
     }
+  }
+  // Ultima risorsa (dopo la Fase 0, docs/GEOMETRY-ENGINE.md "1.5.0"): membrana affondata verso
+  // l'interno (opposto alla normale media della superficie attorno al percorso), a profondità
+  // crescenti rispetto al raggio equivalente del contorno. Serve per contorni attorno a zone
+  // incavate (solco attorno a un occhio in rilievo), dove la membrana tesa passa nel vuoto.
+  // Provata solo se tutti i candidati precedenti falliscono il contenimento: i tagli che già
+  // riuscivano non cambiano.
+  if (Math.hypot(...surfN) > 1e-6 * loop.length) {
+    let perimL = 0;
+    for (let i = 0; i < loopPos.length; i++) {
+      const a = loopPos[i], b = loopPos[(i + 1) % loopPos.length];
+      perimL += Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+    }
+    const rEq = perimL / (2 * Math.PI);
+    const inward: Vec3 = [-surfN[0], -surfN[1], -surfN[2]];
+    for (const k of [0.1, 0.2, 0.35, 0.5, 0.75, 1]) candidates.push({ label: `membrana affondata di ${(k * rEq).toFixed(2)} mm`, sag: { direction: inward, depth: k * rEq } });
   }
   const tester = opts.checkCapContainment !== false && inputTopo.closed ? createInsideTester(input) : null;
   let cap: ReturnType<typeof buildCap> | null = null;
@@ -204,6 +220,7 @@ export function cutMeshAlongPath(input: IndexedMesh, path: SurfacePoint[], opts:
         c = buildCap(loopPos, {
           targetEdge,
           normal: cand.normal,
+          sag: cand.sag,
           // corde tra vertici non consecutivi del contorno già collegati sulla superficie
           forbiddenChord: (i, j) => Math.abs(i - j) !== 1 && Math.abs(i - j) !== loop.length - 1 && dm.hasEdge(loop[i], loop[j]),
         });
@@ -213,6 +230,7 @@ export function cutMeshAlongPath(input: IndexedMesh, path: SurfacePoint[], opts:
         continue;
       }
       if (!tester) {
+        if (cand.sag) break; // senza verifica di contenimento non serve affondare
         cap = c;
         capAttempts.push(`${cand.label}: scelto (contenimento non verificabile)`);
         break;
@@ -337,12 +355,17 @@ export function cutMeshAlongPath(input: IndexedMesh, path: SurfacePoint[], opts:
   lap('assemblaggio');
 
   // 5. verifica
+  // tolleranza dei contatti sul contorno (dopo la Fase 0, docs/GEOMETRY-ENGINE.md "1.5.0"): su mesh
+  // molto dense l'incisione crea vertici del contorno a pochi micron l'uno dall'altro e i triangoli
+  // della superficie di taglio che partono da lì "toccano" triangoli vicini senza condividerne i
+  // vertici. Sono contatti, non attraversamenti: vengono segnalati ma non bloccano il taglio.
+  const contactTol = Math.min(0.05, 0.25 * targetEdge);
   const parts: PartResult[] = [];
   for (const [label, P] of [['A', A], ['B', B]] as const) {
     progress(`Verifica del componente ${label}`);
     const topology = analyzeTopology(P.mesh);
     const manifold = opts.manifold ? manifoldCheck(opts.manifold, P.mesh) : undefined;
-    const selfIntersections = opts.checkSelfIntersections ? findSelfIntersections(P.mesh, P.capMask) : undefined;
+    const selfIntersections = opts.checkSelfIntersections ? findSelfIntersections(P.mesh, P.capMask, 50, undefined, contactAtContour(P.mesh, P.capMask, contactTol)) : undefined;
     const extra = (label === 'A') === extraToA ? extraShells : 0;
     parts.push({ name: label, mesh: P.mesh, capMask: P.capMask, extraShells: extra, topology, manifold, selfIntersections });
   }
@@ -369,6 +392,7 @@ export function cutMeshAlongPath(input: IndexedMesh, path: SurfacePoint[], opts:
     ];
     if (p.manifold) conds.push([p.manifold.ok, `accettata da Manifold-3D${p.manifold.ok ? '' : ' (' + p.manifold.error + ')'}`]);
     if (p.selfIntersections) conds.push([p.selfIntersections.pairsInvolvingMarked === 0, 'nessuna auto-intersezione introdotta dal taglio']);
+    if (p.selfIntersections?.contactPairs) warnings.push(`${p.name}: ${p.selfIntersections.contactPairs} contatti tra superficie di taglio e modello sul contorno (entro ${contactTol.toFixed(3)} mm), non bloccanti.`);
     for (const [c, label] of conds) {
       verdict.push(`${c ? '✔' : '✘'} ${p.name}: ${label}`);
       if (!c) ok = false;
@@ -435,6 +459,31 @@ function meanEdgeLength(m: IndexedMesh): number {
     }
   }
   return s / Math.max(1, c);
+}
+
+/**
+ * Predicato "contatto sul contorno" per la verifica delle auto-intersezioni: una coppia
+ * (triangolo del cap, triangolo del modello) in cui un vertice del cap che sta sul contorno
+ * (usato sia dal cap sia dal modello) dista meno di `tol` da un vertice dell'altro triangolo.
+ */
+function contactAtContour(mesh: { positions: ArrayLike<number>; indices: ArrayLike<number> }, capMask: Uint8Array, tol: number): (a: number, b: number) => boolean {
+  const I = mesh.indices, P = mesh.positions;
+  const nV = P.length / 3;
+  const onCap = new Uint8Array(nV), onSurf = new Uint8Array(nV);
+  for (let t = 0; t < I.length / 3; t++) for (let k = 0; k < 3; k++) (capMask[t] ? onCap : onSurf)[I[3 * t + k]] = 1;
+  return (a, b) => {
+    const cap = capMask[a] ? a : b, other = cap === a ? b : a;
+    if (capMask[other]) return false;
+    for (let i = 0; i < 3; i++) {
+      const v = I[3 * cap + i];
+      if (!(onCap[v] && onSurf[v])) continue;
+      for (let j = 0; j < 3; j++) {
+        const w = I[3 * other + j];
+        if (Math.hypot(P[3 * v] - P[3 * w], P[3 * v + 1] - P[3 * w + 1], P[3 * v + 2] - P[3 * w + 2]) < tol) return true;
+      }
+    }
+    return false;
+  };
 }
 
 function newellNormal(loop: Vec3[]): Vec3 {

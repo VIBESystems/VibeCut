@@ -14,14 +14,16 @@ import {
 } from 'three';
 import type { SurfacePoint, Vec3 } from '../../engine/types';
 import { densifyPath, resamplePath, smoothPath } from '../../path/pathOps';
+import { circleAt, fitShape, shapePath, type PathShape } from '../../path/pathShapes';
 import { createSurfaceQuery, type SurfaceQuery } from '../../path/surfaceQuery';
 import type { SceneViewer } from '../../viewer/SceneViewer';
 
-export type EditMode = 'navigate' | 'draw' | 'edit';
+export type EditMode = 'navigate' | 'draw' | 'edit' | 'circle';
 
 interface Snap {
   points: SurfacePoint[];
   closed: boolean;
+  shape: PathShape | null;
 }
 
 /**
@@ -33,6 +35,9 @@ interface Snap {
  *  - Disegna: click = punto, click+trascina = mano libera, click sul primo punto = chiudi.
  *  - Modifica: trascina un punto (resta sulla superficie), Alt+click elimina,
  *    click sulla superficie inserisce un punto nel tratto più vicino.
+ *  - Cerchio: clic sul centro + trascina per il raggio → cerchio proiettato sulla superficie
+ *    lungo la normale del piano (contorno liscio anche su superfici irregolari); la forma
+ *    resta modificabile (larghezza/altezza) finché non si spostano i punti a mano.
  *  - Il tasto destro ruota la vista anche durante il disegno (zone nascoste).
  */
 export class SurfacePathEditor {
@@ -43,6 +48,9 @@ export class SurfacePathEditor {
   geometryId: string | null = null;
   query: SurfaceQuery | null = null;
   onChange: (() => void) | null = null;
+  /** forma geometrica da cui derivano i punti (null = percorso libero) */
+  shape: PathShape | null = null;
+  private circleCenter: Vec3 | null = null;
   private dense: SurfacePoint[] = [];
   private undoStack: Snap[] = [];
   private redoStack: Snap[] = [];
@@ -73,6 +81,7 @@ export class SurfacePathEditor {
     } else if (!sameComponent) {
       this.points = [];
       this.closed = false;
+      this.shape = null;
       this.undoStack = [];
       this.redoStack = [];
     }
@@ -104,7 +113,9 @@ export class SurfacePathEditor {
 
   // ---------------------------------------------------------------- cronologia locale
   private snapshot() {
-    this.undoStack.push({ points: this.points.slice(), closed: this.closed });
+    this.undoStack.push({ points: this.points.slice(), closed: this.closed, shape: this.shape });
+    // ogni modifica rende il percorso "libero": applyShape reimposta la forma dopo lo snapshot
+    this.shape = null;
     if (this.undoStack.length > 300) this.undoStack.shift();
     this.redoStack = [];
   }
@@ -117,18 +128,20 @@ export class SurfacePathEditor {
   undo(): boolean {
     const s = this.undoStack.pop();
     if (!s) return false;
-    this.redoStack.push({ points: this.points, closed: this.closed });
+    this.redoStack.push({ points: this.points, closed: this.closed, shape: this.shape });
     this.points = s.points;
     this.closed = s.closed;
+    this.shape = s.shape;
     this.update();
     return true;
   }
   redo(): boolean {
     const s = this.redoStack.pop();
     if (!s) return false;
-    this.undoStack.push({ points: this.points, closed: this.closed });
+    this.undoStack.push({ points: this.points, closed: this.closed, shape: this.shape });
     this.points = s.points;
     this.closed = s.closed;
+    this.shape = s.shape;
     this.update();
     return true;
   }
@@ -178,6 +191,41 @@ export class SurfacePathEditor {
     this.points = resamplePath(this.points, this.closed, this.query, spacing ?? this.query.meanEdgeLength * 4);
     this.update();
   }
+  /** Punti della forma proiettati sulla superficie; false se la forma esce dal modello. */
+  private applyShape(s: PathShape | null, snapshot = true): boolean {
+    if (!s || !this.query) return false;
+    const pts = shapePath(s, this.query);
+    if (!pts) return false;
+    if (snapshot) this.snapshot();
+    this.shape = s;
+    this.points = pts;
+    this.closed = true;
+    this.update();
+    return true;
+  }
+  /** Sostituisce il percorso chiuso con il cerchio o l'ellisse che meglio lo approssima. */
+  fitTo(kind: 'circle' | 'ellipse'): boolean {
+    if (!this.closed || this.points.length < 5) return false;
+    const pts = this.dense.map((p) => p.position);
+    const c = pts.reduce((a, p) => [a[0] + p[0] / pts.length, a[1] + p[1] / pts.length, a[2] + p[2] / pts.length] as Vec3, [0, 0, 0] as Vec3);
+    return this.applyShape(fitShape(pts, kind, this.viewDir(c)));
+  }
+  /** Nuove dimensioni (diametri) della forma corrente. */
+  setShapeSize(width: number, height: number): boolean {
+    if (!this.shape || !(width > 0 && height > 0)) return false;
+    return this.applyShape({ ...this.shape, ra: width / 2, rb: height / 2 });
+  }
+  /** Direzione verso l'osservatore nello spazio locale del componente (orienta le normali delle forme). */
+  private viewDir(p: Vec3): Vec3 {
+    const objs = this.componentId ? this.viewer.getComponentObjects(this.componentId) : null;
+    const cam = this.viewer.camera.position.clone();
+    if (objs) {
+      objs.group.updateMatrixWorld(true);
+      cam.applyMatrix4(objs.group.matrixWorld.clone().invert());
+    }
+    const d = cam.sub(new Vector3(...p)).normalize();
+    return [d.x, d.y, d.z];
+  }
   getDense(): SurfacePoint[] {
     return this.dense;
   }
@@ -225,6 +273,13 @@ export class SurfacePathEditor {
   private handler = {
     down: (e: PointerEvent): boolean => {
       if (e.button !== 0 || this.mode === 'navigate' || !this.componentId) return false;
+      if (this.mode === 'circle') {
+        const hit = this.pick(e);
+        if (!hit) return true;
+        this.snapshot();
+        this.circleCenter = hit.position;
+        return true;
+      }
       if (this.mode === 'draw') {
         if (this.closed) return true;
         if (this.points.length >= 3 && this.nearestPoint(e) === 0) {
@@ -272,7 +327,15 @@ export class SurfacePathEditor {
       return true;
     },
     move: (e: PointerEvent) => {
-      if (this.drawing) {
+      if (this.circleCenter && this.query) {
+        // raggio = distanza dal centro del punto di superficie sotto il cursore
+        const hit = this.pick(e);
+        if (!hit) return;
+        const c = this.circleCenter;
+        const r = Math.hypot(hit.position[0] - c[0], hit.position[1] - c[1], hit.position[2] - c[2]);
+        if (r < this.query.meanEdgeLength * 3) return;
+        this.applyShape(circleAt(c, r, this.query, this.viewDir(c)), false);
+      } else if (this.drawing) {
         const s = this.canvasPos(e);
         if (s.distanceTo(this.lastScreen) < 8) return;
         const hit = this.pick(e);
@@ -290,6 +353,7 @@ export class SurfacePathEditor {
       }
     },
     up: () => {
+      this.circleCenter = null;
       this.drawing = false;
       this.dragIndex = -1;
     },
@@ -327,7 +391,8 @@ export class SurfacePathEditor {
         hid.renderOrder = 15;
         group.add(vis, hid);
       }
-      if (this.points.length) {
+      // forma geometrica: niente marcatori dei punti (si regola con larghezza/altezza), solo la linea
+      if (this.points.length && !this.shape) {
         const r = this.radius * 0.011;
         const markers = new InstancedMesh(new SphereGeometry(r, 10, 8), new MeshBasicMaterial({ depthTest: false, transparent: true }), this.points.length);
         markers.renderOrder = 16;

@@ -3,6 +3,7 @@ import type { SurfacePoint } from '../../engine/types';
 import type { SurfaceCutData } from '../../model/surfaceCutOps';
 import { fmt } from '../components/ComponentsPanel';
 import { IconSurfaceCut } from '../components/icons';
+import { NumberField } from '../components/NumberField';
 import { newId, sceneStore, useScene } from '../store/sceneStore';
 import { registerTool, type ToolContext } from './registry';
 import { SurfacePathEditor, type EditMode } from './surfacePathEditor';
@@ -87,6 +88,7 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
     ['navigate', 'Naviga'],
     ['draw', 'Disegna'],
     ['edit', 'Modifica'],
+    ['circle', 'Cerchio'],
   ];
 
   return (
@@ -103,6 +105,7 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
           <p className="hint">
             {ed.mode === 'draw' && 'Click = punto · click+trascina = mano libera · click sul primo punto (verde) = chiudi. '}
             {ed.mode === 'edit' && 'Trascina un punto · Alt+click elimina · click sulla superficie inserisce un punto. '}
+            {ed.mode === 'circle' && 'Click sul centro (es. un occhio) e trascina per il raggio: contorno liscio anche su superfici irregolari. '}
             {ed.mode !== 'navigate' ? 'Tasto destro = ruota (Shift+destro = sposta) per raggiungere le zone nascoste.' : 'Sinistro = ruota, destro = sposta.'}
           </p>
           <label className="check small">
@@ -135,6 +138,22 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
               Ricampiona
             </button>
           </div>
+          <div className="btn-row">
+            <button onClick={() => (ed.fitTo('circle') ? setError(null) : setError('Impossibile adattare un cerchio: chiudi un percorso di almeno 5 punti attorno alla zona (la forma deve restare sul modello).'))} disabled={!ed.closed || ed.points.length < 5} title="Sostituisce il percorso con il cerchio che meglio lo approssima">
+              Adatta a cerchio
+            </button>
+            <button onClick={() => (ed.fitTo('ellipse') ? setError(null) : setError("Impossibile adattare un'ellisse: chiudi un percorso di almeno 5 punti attorno alla zona (la forma deve restare sul modello)."))} disabled={!ed.closed || ed.points.length < 5} title="Sostituisce il percorso con l'ellisse che meglio lo approssima">
+              Adatta a ellisse
+            </button>
+          </div>
+          {ed.shape && (
+            <div className="xform-grid two">
+              <span>Larghezza (mm)</span>
+              <NumberField value={2 * ed.shape.ra} step={0.1} min={0.1} decimals={2} onCommit={(v) => setError(ed.setShapeSize(v, ed.shape ? 2 * ed.shape.rb : v) ? null : 'Con queste dimensioni la forma esce dal modello.')} />
+              <span>Altezza (mm)</span>
+              <NumberField value={2 * ed.shape.rb} step={0.1} min={0.1} decimals={2} onCommit={(v) => setError(ed.setShapeSize(ed.shape ? 2 * ed.shape.ra : v, v) ? null : 'Con queste dimensioni la forma esce dal modello.')} />
+            </div>
+          )}
           <div className="info-line">
             {ed.points.length} punti · {ed.getDense().length} proiettati · {fmt(ed.length, 1)} mm ·{' '}
             {ed.closed ? <b className="ok">chiuso</b> : <b className="warn">aperto</b>}

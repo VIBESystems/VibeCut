@@ -1,0 +1,207 @@
+import type { SurfacePoint, Vec3 } from '../engine/types';
+import type { SurfaceQuery } from './surfaceQuery';
+
+/**
+ * Percorsi a forma geometrica (cerchio, ellisse) sulla superficie.
+ *
+ * La forma è definita in un piano (centro, normale, assi u/v, semiassi) e ogni suo
+ * punto viene proiettato sulla superficie LUNGO LA NORMALE del piano: visto lungo la
+ * normale il contorno è un cerchio/ellisse perfetto anche su superfici irregolari
+ * (es. modelli generati con molto rumore), mentre a mano libera il percorso segue
+ * ogni piccola irregolarità e il taglio risulta frastagliato.
+ */
+export interface PathShape {
+  center: Vec3;
+  normal: Vec3;
+  /** asse maggiore (ellisse) / asse di riferimento (cerchio), unitario, nel piano */
+  u: Vec3;
+  v: Vec3;
+  /** semiassi lungo u e v (mm); uguali per il cerchio */
+  ra: number;
+  rb: number;
+}
+
+const add = (a: Vec3, b: Vec3, k = 1): Vec3 => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
+const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = (a: Vec3): Vec3 => {
+  const l = Math.hypot(a[0], a[1], a[2]) || 1;
+  return [a[0] / l, a[1] / l, a[2] / l];
+};
+
+/** Base ortonormale (u, v) del piano di normale n; u il più possibile vicino a `hint`. */
+function basis(n: Vec3, hint?: Vec3): [Vec3, Vec3] {
+  let h = hint ?? (Math.abs(n[2]) < 0.9 ? ([0, 0, 1] as Vec3) : ([1, 0, 0] as Vec3));
+  let u = sub(h, [n[0] * dot(h, n), n[1] * dot(h, n), n[2] * dot(h, n)]);
+  if (Math.hypot(...u) < 1e-6) {
+    h = Math.abs(n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+    u = sub(h, [n[0] * dot(h, n), n[1] * dot(h, n), n[2] * dot(h, n)]);
+  }
+  u = norm(u);
+  return [u, cross(n, u)];
+}
+
+/** Autovalori/autovettori di una matrice simmetrica 3×3 (Jacobi), in ordine crescente. */
+function eigSym3(m: number[][]): { values: number[]; vectors: Vec3[] } {
+  const a = m.map((r) => r.slice());
+  const V = [
+    [1, 0, 0],
+    [0, 1, 0],
+    [0, 0, 1],
+  ];
+  for (let it = 0; it < 50; it++) {
+    let p = 0, q = 1;
+    for (const [i, j] of [[0, 1], [0, 2], [1, 2]]) if (Math.abs(a[i][j]) > Math.abs(a[p][q])) (p = i), (q = j);
+    if (Math.abs(a[p][q]) < 1e-14) break;
+    const th = 0.5 * Math.atan2(2 * a[p][q], a[q][q] - a[p][p]);
+    const c = Math.cos(th), s = Math.sin(th);
+    for (let k = 0; k < 3; k++) {
+      const akp = a[k][p], akq = a[k][q];
+      a[k][p] = c * akp - s * akq;
+      a[k][q] = s * akp + c * akq;
+    }
+    for (let k = 0; k < 3; k++) {
+      const apk = a[p][k], aqk = a[q][k];
+      a[p][k] = c * apk - s * aqk;
+      a[q][k] = s * apk + c * aqk;
+    }
+    for (let k = 0; k < 3; k++) {
+      const vkp = V[k][p], vkq = V[k][q];
+      V[k][p] = c * vkp - s * vkq;
+      V[k][q] = s * vkp + c * vkq;
+    }
+  }
+  const order = [0, 1, 2].sort((i, j) => a[i][i] - a[j][j]);
+  return { values: order.map((i) => a[i][i]), vectors: order.map((i) => norm([V[0][i], V[1][i], V[2][i]])) };
+}
+
+/** Covarianza dei punti attorno al loro baricentro. */
+function covariance(pts: Vec3[]): { mean: Vec3; cov: number[][] } {
+  const mean: Vec3 = [0, 0, 0];
+  for (const p of pts) for (let c = 0; c < 3; c++) mean[c] += p[c] / pts.length;
+  const cov = [
+    [0, 0, 0],
+    [0, 0, 0],
+    [0, 0, 0],
+  ];
+  for (const p of pts) {
+    const d = sub(p, mean);
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) cov[i][j] += (d[i] * d[j]) / pts.length;
+  }
+  return { mean, cov };
+}
+
+/**
+ * Proietta un punto del piano sulla superficie lungo ±n: il punto di superficie più
+ * vicino al piano su quella retta (null se la retta non incontra la superficie).
+ */
+export function projectAlong(p: Vec3, n: Vec3, q: SurfaceQuery, maxDist: number): SurfacePoint | null {
+  const a = q.raycast(p, n, maxDist);
+  const b = q.raycast(p, [-n[0], -n[1], -n[2]], maxDist);
+  const da = a ? Math.hypot(...sub(a.position, p)) : Infinity;
+  const db = b ? Math.hypot(...sub(b.position, p)) : Infinity;
+  const h = da <= db ? a : b;
+  return h ? { position: h.position, faceIndex: h.faceIndex } : null;
+}
+
+/** Numero di punti di controllo: passo ~4 spigoli medi, da 24 a 160 punti. */
+function pointCount(s: PathShape, q: SurfaceQuery): number {
+  const perim = Math.PI * (3 * (s.ra + s.rb) - Math.sqrt((3 * s.ra + s.rb) * (s.ra + 3 * s.rb)));
+  return Math.max(24, Math.min(160, Math.round(perim / (q.meanEdgeLength * 4))));
+}
+
+/** Punti della forma nel piano (prima della proiezione). */
+function planePoints(s: PathShape, count: number): Vec3[] {
+  const out: Vec3[] = [];
+  for (let i = 0; i < count; i++) {
+    const t = (2 * Math.PI * i) / count;
+    out.push(add(add(s.center, s.u, s.ra * Math.cos(t)), s.v, s.rb * Math.sin(t)));
+  }
+  return out;
+}
+
+/**
+ * Percorso chiuso della forma proiettato sulla superficie. I punti che non trovano la
+ * superficie vengono scartati; se se ne perdono troppi la forma esce dal modello (null).
+ */
+export function shapePath(s: PathShape, q: SurfaceQuery, count = pointCount(s, q)): SurfacePoint[] | null {
+  const reach = Math.max(s.ra, s.rb) * 1.5 + q.meanEdgeLength * 10;
+  const out: SurfacePoint[] = [];
+  for (const p of planePoints(s, count)) {
+    const h = projectAlong(p, s.normal, q, reach);
+    if (h) out.push(h);
+  }
+  return out.length >= Math.max(3, count * 0.9) ? out : null;
+}
+
+/**
+ * Cerchio di raggio r attorno a un punto della superficie. Il piano viene adattato
+ * alla superficie sotto il cerchio (normale del piano che meglio approssima l'anello
+ * proiettato, qualche iterazione), così il contorno non dipende dal singolo triangolo
+ * cliccato. `normalHint` orienta la normale (verso l'esterno / l'osservatore).
+ */
+export function circleAt(center: Vec3, r: number, q: SurfaceQuery, normalHint?: Vec3): PathShape | null {
+  const h0 = q.closestPoint(center);
+  if (!h0 || !(r > 0)) return null;
+  // normale iniziale: quella suggerita (es. verso l'osservatore) o quella del triangolo
+  let n = norm(normalHint ?? h0.normal);
+  let c: Vec3 = h0.position;
+  for (let it = 0; it < 3; it++) {
+    const [u, v] = basis(n);
+    const ring = shapePath({ center: c, normal: n, u, v, ra: r, rb: r }, q, 24);
+    if (!ring) break;
+    const pts = ring.map((p) => p.position);
+    const { mean, cov } = covariance([...pts, h0.position]);
+    let nn = eigSym3(cov).vectors[0];
+    if (dot(nn, n) < 0) nn = [-nn[0], -nn[1], -nn[2]];
+    n = nn;
+    // centro: il punto cliccato riportato sul piano dell'anello
+    c = add(h0.position, n, dot(sub(mean, h0.position), n));
+  }
+  const [u, v] = basis(n);
+  return { center: c, normal: n, u, v, ra: r, rb: r };
+}
+
+/**
+ * Cerchio o ellisse che meglio approssima un percorso chiuso (es. disegnato a mano
+ * attorno a un occhio): piano dei minimi quadrati, centro e assi dalla distribuzione
+ * dei punti ricampionati a passo costante. `normalHint` orienta la normale.
+ */
+export function fitShape(points: Vec3[], kind: 'circle' | 'ellipse', normalHint?: Vec3): PathShape | null {
+  if (points.length < 5) return null;
+  // ricampionamento a passo costante: i tratti disegnati più lentamente non pesano di più
+  const loop = [...points, points[0]];
+  let total = 0;
+  for (let i = 1; i < loop.length; i++) total += Math.hypot(...sub(loop[i], loop[i - 1]));
+  if (!(total > 0)) return null;
+  const N = 256, step = total / N, pts: Vec3[] = [];
+  let seg = 0, acc = 0;
+  for (let k = 0; k < N; k++) {
+    const target = k * step;
+    while (seg < loop.length - 2 && acc + Math.hypot(...sub(loop[seg + 1], loop[seg])) < target) acc += Math.hypot(...sub(loop[seg + 1], loop[seg++]));
+    const L = Math.hypot(...sub(loop[seg + 1], loop[seg])) || 1;
+    const t = Math.min(1, Math.max(0, (target - acc) / L));
+    pts.push(add(loop[seg], sub(loop[seg + 1], loop[seg]), t));
+  }
+  const { mean, cov } = covariance(pts);
+  const { values, vectors } = eigSym3(cov);
+  let n = vectors[0];
+  if (normalHint && dot(n, normalHint) < 0) n = [-n[0], -n[1], -n[2]];
+  // per un'ellisse campionata uniformemente varianza lungo un asse ≈ semiasse²/2
+  const a = Math.sqrt(2 * Math.max(values[2], 0)), b = Math.sqrt(2 * Math.max(values[1], 0));
+  if (!(a > 0 && b > 0)) return null;
+  if (kind === 'circle') {
+    // raggio medio delle distanze dal centro nel piano
+    let r = 0;
+    for (const p of pts) {
+      const d = sub(p, mean);
+      const dn = dot(d, n);
+      r += Math.hypot(d[0] - n[0] * dn, d[1] - n[1] * dn, d[2] - n[2] * dn) / pts.length;
+    }
+    const [u, v] = basis(n, vectors[2]);
+    return { center: mean, normal: n, u, v, ra: r, rb: r };
+  }
+  const u = vectors[2];
+  return { center: mean, normal: n, u, v: cross(n, u), ra: a, rb: b };
+}

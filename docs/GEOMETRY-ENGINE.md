@@ -70,6 +70,11 @@ l'orientamento: `splitEdge` (1 spigolo → 2, le due facce adiacenti → 4) e `s
   in anteprima ed **esattamente** quella inviata al motore.
 - **Levigatura** (`smoothPath`): Taubin λ/μ (0,5 / −0,53) + riproiezione; non restringe l'anello come il
   laplaciano semplice. **Ricampionamento** (`resamplePath`) a passo costante.
+- **Forme** (`pathShapes.ts`, dalla 1.5.0): cerchio/ellisse definiti in un piano (centro, normale, assi,
+  semiassi) e proiettati sulla superficie lungo ±normale (punto più vicino al piano sulla retta). Il piano
+  del cerchio si adatta alla superficie (PCA dell'anello proiettato, 3 iterazioni); `fitShape` ricava
+  cerchio/ellisse da un percorso chiuso (piano dei minimi quadrati, assi dalla covarianza dei punti
+  ricampionati a passo costante: semiasse ≈ √(2·varianza)).
 
 ## 5. Separazione (`cutEngine.ts`)
 
@@ -132,8 +137,8 @@ globali, che nell'interfaccia sono disattivabili (auto-intersezioni) e girano ne
 - Il cap è un **grafico di altezza** su un piano: contorni la cui proiezione non è un poligono semplice
   (es. anello molto "a sella" o avvolto a spirale) vengono **rifiutati**, non tagliati in modo errato.
 - La membrana armonica è la superficie "più tesa" compatibile col contorno: in zone molto concave potrebbe
-  uscire dal solido → **rilevato** dal contenimento/auto-intersezioni, ma non ancora corretto
-  automaticamente (vedi raccomandazioni Fase 1).
+  uscire dal solido → **rilevato** dal contenimento/auto-intersezioni; dalla 1.5.0 corretto in parte con la
+  *membrana affondata* (vedi "Aggiornamenti", 1.5.0).
 - Il plane walk segue la sezione normale, non la geodetica esatta; con punti di controllo densi la
   differenza è trascurabile, con clic molto distanti il percorso reale può differire da quello "atteso".
 - Il test di auto-intersezione non controlla coppie di triangoli adiacenti (che condividono un vertice).
@@ -150,6 +155,30 @@ globali, che nell'interfaccia sono disattivabili (auto-intersezioni) e girano ne
   contorno sono già collegati da uno spigolo della mesh, la superficie di taglio non può creare la
   stessa corda (spigolo non-manifold): tali corde vengono suddivise e mai ricreate dai flip di Delaunay.
 - `createInsideTester` (`containment.ts`) riutilizzabile; deduplicazione delle intersezioni sugli spigoli condivisi.
+
+### 1.5.0 – zone incavate e mesh molto dense (caso reale: occhio di un amigurumi generato con Meshy, 3,2 M triangoli)
+**Necessità documentata**: l'occhio è una cupola in rilievo circondata da un solco profondo ~0,4 mm sotto il
+contorno; la membrana armonica (quasi piatta per un cerchio) passava nel solco, cioè nel vuoto (4217/11878
+punti fuori) con qualsiasi contorno, liscio o frastagliato. Modifiche, entrambe **aggiuntive**:
+- **Membrana affondata** (`capSurface.ts`, opzione `sag`; `cutEngine.ts`): se TUTTI i candidati esistenti
+  falliscono il contenimento, si provano membrane spostate verso l'interno (opposto alla normale media della
+  superficie lungo il contorno) di 0,1 / 0,2 / 0,35 / 0,5 / 0,75 / 1 × il raggio equivalente del contorno
+  (perimetro / 2π), con profilo √φ, dove φ risolve Δφ = −1 con φ = 0 sul contorno (Gauss-Seidel come
+  l'armonica): tangente verticale sul contorno (entra subito nel solido anche se il contorno corre sulla
+  parete di un solco), piatta al centro. Si sceglie la prima interna al solido. I tagli che riuscivano prima
+  non cambiano (stessi candidati, nello stesso ordine). Profili provati sull'occhio reale: lineare (φ) e φ^0,8
+  non arrivano mai a 0 punti esterni; φ^0,5 riesce a 1,76 mm.
+- **Contatti sul contorno** (`selfIntersection.ts`, predicato facoltativo `contact`; `cutEngine.ts`): sulle
+  mesh molto dense l'incisione crea vertici del contorno a 1–2 µm l'uno dall'altro e i triangoli del cap che
+  partono da lì "toccano" triangoli del modello vicini (vertici a 0,1–10 µm) senza condividerne i vertici:
+  4 coppie sull'occhio, nessuna altrove. Una coppia (cap, modello) è un **contatto** se un vertice del cap
+  che sta sul contorno dista meno di min(0,05 mm; ¼ dello spigolo medio) da un vertice dell'altro
+  triangolo: viene segnalata tra gli avvisi e non blocca il taglio. Le intersezioni vere restano bloccanti
+  (lo zig-zag della Fase 5 è ancora rifiutato).
+- Effetto sui test esistenti: tutti superati; nel campione di 40 anelli casuali un anello prima rifiutato
+  ora produce due solidi che superano tutte le verifiche (38 validi invece di 37).
+- Test: `test:surfacecut` (cerchio sulla testa, adattamento da un percorso frastagliato, sfera con solco
+  attorno a un "occhio" → membrana affondata con tutte le verifiche).
 
 ### Altri moduli del motore (Fasi 3–8)
 | Modulo | Funzione |

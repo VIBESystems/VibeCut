@@ -43,6 +43,13 @@ export interface CapOptions {
    * avrebbe tre facce (non-manifold): vengono sempre suddivise e mai ricreate dai flip.
    */
   forbiddenChord?: (i: number, j: number) => boolean;
+  /**
+   * Membrana "affondata": spostamento massimo (mm) dei vertici interni lungo `direction`,
+   * con profilo √φ, dove φ risolve Δφ = −1 (φ = 0 sul contorno, max 1): una calotta liscia che
+   * scende sotto zone incavate racchiuse dal contorno (es. solco attorno a un occhio in
+   * rilievo). Il contorno non cambia. Assente/0 = membrana armonica (comportamento validato).
+   */
+  sag?: { direction: Vec3; depth: number };
 }
 
 export function buildCap(loop: Vec3[], opts: CapOptions = {}): CapResult {
@@ -213,6 +220,28 @@ export function buildCap(loop: Vec3[], opts: CapOptions = {}): CapResult {
       }
       if (maxDelta < 1e-10 * scaleRef) break;
     }
+  }
+
+  // membrana affondata: profilo di Poisson normalizzato, sommato all'altezza armonica
+  if (opts.sag && opts.sag.depth > 0 && nv > n) {
+    const phi = new Float64Array(nv);
+    for (let it = 0; it < 20000; it++) {
+      let maxDelta = 0;
+      for (let i = n; i < nv; i++) {
+        let s = 0;
+        for (const j of nb[i]) s += phi[j];
+        const delta = 1.8 * (s / nb[i].length + 1 - phi[i]);
+        phi[i] += delta;
+        if (Math.abs(delta) > maxDelta) maxDelta = Math.abs(delta);
+      }
+      if (maxDelta < 1e-9) break;
+    }
+    let pm = 0;
+    for (let i = n; i < nv; i++) pm = Math.max(pm, phi[i]);
+    const sign = dot(normal, opts.sag.direction) >= 0 ? 1 : -1;
+    // √φ: tangente verticale sul contorno → la membrana entra subito nel solido anche se il
+    // contorno corre sulla parete di un solco; al centro resta piatta (calotta)
+    if (pm > 0) for (let i = n; i < nv; i++) height[i] += sign * opts.sag.depth * Math.sqrt(phi[i] / pm);
   }
 
   const positions: Vec3[] = [];

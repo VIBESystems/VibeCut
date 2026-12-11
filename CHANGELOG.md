@@ -15,6 +15,14 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+### Aggiunto
+- Taglio lungo la superficie: modalità **Cerchio** (clic sul centro + trascina per il raggio) per occhi, bottoni, nasi… Il contorno è proiettato sulla superficie dalla direzione di vista: liscio anche su modelli molto irregolari (generati con l'IA, a punti d'uncinetto). **Larghezza** e **Altezza** trasformano il cerchio in un'ellisse.
+- **Adatta a cerchio** / **Adatta a ellisse**: sostituiscono un percorso disegnato a mano con la forma che meglio lo approssima.
+
+### Corretto
+- Taglio lungo la superficie rifiutato ("la superficie di taglio esce dal modello") attorno a elementi in rilievo circondati da un solco, come gli occhi degli amigurumi: ora, se serve, la superficie di taglio scende in automatico dentro il pezzo (calotta) e l'elemento si stacca con tutte le verifiche superate.
+- Su modelli molto densi (milioni di triangoli) la verifica delle auto-intersezioni scambiava per intersezioni i contatti di pochi micron sul bordo del taglio: ora sono segnalati come avviso, non bloccano.
+
 ## [1.4.2] – 2026-12-11
 
 ### Corretto

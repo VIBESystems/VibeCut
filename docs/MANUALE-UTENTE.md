@@ -153,6 +153,11 @@ taglio che non deve essere piana.
    (verde) = chiude il percorso. In disegno il **tasto destro ruota** la vista (Shift + destro sposta) per raggiungere le zone nascoste.
 3. Modalità **Modifica**: trascina un punto · Alt + clic lo elimina · clic sulla superficie ne inserisce uno.
    **Naviga** usa i tasti normali della vista.
+   Modalità **Cerchio** (per occhi, bottoni, nasi…): clic sul centro e trascina per il raggio. Il cerchio è
+   proiettato sulla superficie guardandola dalla tua direzione: anche su modelli molto irregolari (es.
+   generati con l'IA, a punti d'uncinetto) il contorno visto di fronte è un cerchio liscio. Poi regola
+   **Larghezza** e **Altezza** (mm) per farne un'ellisse. Hai già disegnato un percorso a mano attorno alla
+   zona? **Adatta a cerchio** / **Adatta a ellisse** lo sostituiscono con la forma che meglio lo approssima.
 4. Strumenti del percorso: **Annulla punto**, **Ripeti**, rimuovi ultimo, svuota, **Chiudi percorso** /
    **Riapri**, **Leviga** (addolcisce gli zig-zag), **Ricampiona** (punti equidistanti).
    **raggi X** mostra il percorso anche dietro il modello.
@@ -162,7 +167,10 @@ taglio che non deve essere piana.
 
 **Consigli**: il percorso deve girare completamente attorno alla zona da staccare e non incrociarsi;
 attorno a un foro o a una maniglia (es. un anello) un solo percorso non separa il modello. Percorsi molto
-frastagliati vengono rifiutati: usa *Leviga*. Il messaggio d'errore indica sempre il motivo.
+frastagliati vengono rifiutati: usa *Leviga*, oppure *Cerchio* / *Adatta a ellisse* per le zone tonde.
+Attorno a un elemento in rilievo circondato da un solco (es. l'occhio di un amigurumi) la superficie di
+taglio viene fatta scendere in automatico dentro il pezzo, così l'elemento si stacca con una base a
+calotta (il rapporto indica di quanti millimetri). Il messaggio d'errore indica sempre il motivo.
 
 ---
 
@@ -326,7 +334,7 @@ I progetti salvati nel browser non sono toccati dagli aggiornamenti.
 | La pagina non si apre scrivendo solo l'indirizzo IP | scrivi l'indirizzo completo con **http://** davanti (il browser prova https) |
 | Il modello è minuscolo o enorme | unità sbagliata: *Trasforma* → Converti unità della geometria in mm, oppure reimporta scegliendo l'unità |
 | "Il modello non è un solido chiuso e manifold" | *Analisi e riparazione* → Riparazione automatica; se non basta, Ricostruzione volumetrica |
-| Il taglio lungo la superficie viene rifiutato | il percorso non circonda tutta la zona, si incrocia o è troppo frastagliato: chiudilo bene, usa *Leviga* |
+| Il taglio lungo la superficie viene rifiutato | il percorso non circonda tutta la zona, si incrocia o è troppo frastagliato: chiudilo bene, usa *Leviga*; per occhi e zone tonde usa *Cerchio* (contorno liscio) e prova un diametro un po' più grande, appena fuori dal solco |
 | "Le due parti non condividono una faccia di taglio" | per gli incastri seleziona due parti ottenute dallo stesso taglio |
 | Incastro rifiutato ("la sede esce dalla parte") | usa **Posiziona automaticamente** (scarta i punti che escono), oppure riduci altezza, radice o diametro |
 | I perni non sono disposti come vorrei | *Allineamento*: orizzontale (affiancati) o verticale (uno sopra l'altro); oppure *Aggiungi con clic* |

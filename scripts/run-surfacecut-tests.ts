@@ -13,6 +13,7 @@ import { runOperation } from '../src/model/operations';
 import '../src/model/registerAllOperations';
 import type { SurfaceCutData } from '../src/model/surfaceCutOps';
 import { densifyPath, smoothPath } from '../src/path/pathOps';
+import { circleAt, fitShape, shapePath, type PathShape } from '../src/path/pathShapes';
 import { createSurfaceQuery, type SurfaceQuery } from '../src/path/surfaceQuery';
 import { ringByRays, TEST_CASES } from '../src/testing/testCases';
 import { assert, loadModel, Suite } from './lib/harness';
@@ -44,6 +45,83 @@ async function cut(rec: GeometryRecord, path: SurfacePoint[]) {
 const std = store.create(loadModel('humanoid-standard.stl'), 'standard');
 const qStd = queryOf(std);
 const V0 = std.stats.volume;
+
+// --- 1.5.0: percorsi a cerchio/ellisse proiettati lungo la normale del piano (contorno liscio)
+const planarDev = (s: PathShape, pts: SurfacePoint[]) => {
+  // distanza "ellittica" normalizzata nel piano: 1 = esattamente sulla forma
+  let worst = 0;
+  for (const p of pts) {
+    const d: Vec3 = [p.position[0] - s.center[0], p.position[1] - s.center[1], p.position[2] - s.center[2]];
+    const x = (d[0] * s.u[0] + d[1] * s.u[1] + d[2] * s.u[2]) / s.ra, y = (d[0] * s.v[0] + d[1] * s.v[1] + d[2] * s.v[2]) / s.rb;
+    worst = Math.max(worst, Math.abs(Math.hypot(x, y) - 1));
+  }
+  return worst;
+};
+const headHit = qStd.raycast([0, -200, 105], [0, 1, 0])!;
+await T.step('cerchio sulla testa: punti sulla superficie, cerchio perfetto visto lungo la normale, taglio valido', async () => {
+  assert(!!headHit, 'testa non trovata');
+  const s = circleAt(headHit.position, 4, qStd, [0, -1, 0])!;
+  assert(!!s && s.normal[1] < -0.5, 'normale del piano');
+  const ctrl = shapePath(s, qStd)!;
+  assert(!!ctrl && ctrl.length >= 24, 'percorso');
+  const onSurf = Math.max(...ctrl.map((p) => { const h = qStd.closestPoint(p.position)!; return Math.hypot(h.position[0] - p.position[0], h.position[1] - p.position[1], h.position[2] - p.position[2]); }));
+  const dev = planarDev(s, ctrl);
+  assert(onSurf < 1e-3 && dev < 1e-3, `sulla superficie ${onSurf}, scostamento dal cerchio ${dev}`);
+  const r = await cut(std, densifyPath(ctrl, true, qStd));
+  assert(r.ok, r.ok ? '' : r.message);
+  assert(r.data.analyses.every(solid), 'parti non valide');
+  return `${ctrl.length} punti, scostamento dal cerchio ${(dev * 100).toFixed(3)}% · parte staccata ${r.out.geometries[0].stats.volume.toFixed(1)} mm³`;
+});
+await T.step('adatta a cerchio / ellisse un percorso frastagliato disegnato a mano', () => {
+  // percorso "a mano": ellisse 6×3.5 mm con rumore radiale ±12%, riproiettato sulla superficie
+  const base = circleAt(headHit.position, 5, qStd, [0, -1, 0])!;
+  const truth: PathShape = { ...base, ra: 6, rb: 3.5 };
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
+  const noisy = shapePath({ ...truth }, qStd, 80)!.map((p) => {
+    const d: Vec3 = [p.position[0] - truth.center[0], p.position[1] - truth.center[1], p.position[2] - truth.center[2]];
+    const k = 1 + 0.12 * rnd();
+    return qStd.closestPoint([truth.center[0] + d[0] * k, truth.center[1] + d[1] * k, truth.center[2] + d[2] * k])!.position;
+  });
+  const e = fitShape(noisy, 'ellipse', [0, -1, 0])!;
+  const c = fitShape(noisy, 'circle', [0, -1, 0])!;
+  const cd = Math.hypot(e.center[0] - truth.center[0], e.center[1] - truth.center[1], e.center[2] - truth.center[2]);
+  assert(Math.abs(e.ra - 6) / 6 < 0.08 && Math.abs(e.rb - 3.5) / 3.5 < 0.08 && cd < 0.5, `ellisse ${e.ra} × ${e.rb}, centro a ${cd}`);
+  assert(Math.abs(Math.abs(e.u[0] * truth.u[0] + e.u[1] * truth.u[1] + e.u[2] * truth.u[2]) - 1) < 0.02, 'asse maggiore');
+  assert(c.ra > 3.5 && c.ra < 6 && e.normal[1] < -0.5, `cerchio r ${c.ra}`);
+  const smooth = shapePath(e, qStd)!;
+  assert(planarDev(e, smooth) < 1e-3, 'ellisse adattata non liscia');
+  return `ellisse ${e.ra.toFixed(2)} × ${e.rb.toFixed(2)} mm (vera 6 × 3,5), centro a ${cd.toFixed(2)} mm · cerchio r ${c.ra.toFixed(2)} mm`;
+});
+await T.step('cerchio che esce dal modello: nessun percorso', () => {
+  const s = circleAt(headHit.position, 400, qStd, [0, -1, 0]);
+  const p = s ? shapePath(s, qStd) : null;
+  assert(p === null, 'percorso creato fuori dal modello');
+  return 'rifiutato';
+});
+
+await T.step('1.5.0 – occhio con solco attorno (zona incavata): membrana affondata, taglio valido con tutte le verifiche', async () => {
+  // sfera r 20 con un solco circolare (toro r 3,2 / 0,6) attorno al polo −Y: come un occhio in
+  // rilievo circondato da un solco. Il contorno passa dentro il solco: la membrana tesa esce nel vuoto.
+  const sph = wasm.Manifold.sphere(20, 384);
+  const ring = wasm.CrossSection.circle(0.6, 48).translate([3.2, 0]);
+  const tor0 = wasm.Manifold.revolve(ring, 192);
+  const tor = tor0.rotate([90, 0, 0]).translate([0, -Math.sqrt(400 - 3.2 * 3.2), 0]);
+  const head = sph.subtract(tor);
+  const hm = head.getMesh();
+  [sph, ring, tor0, tor, head].forEach((x: { delete(): void }) => x.delete());
+  const rec = store.create({ positions: new Float32Array(hm.vertProperties), indices: new Uint32Array(hm.triVerts) }, 'testa con solco');
+  const q = queryOf(rec);
+  const s = circleAt([0, -20, 0], 4.0, q, [0, -1, 0])!;
+  const r = await cut(rec, densifyPath(shapePath(s, q)!, true, q));
+  assert(r.ok, r.ok ? '' : r.message);
+  assert(r.data.analyses.every(solid), 'parti non valide');
+  const sag = r.data.report.warnings.find((w) => /membrana affondata/.test(w));
+  assert(!!sag && /interno al solido/.test(sag), 'la membrana affondata non è stata usata');
+  const vol = r.out.geometries.reduce((a, g) => a + g.stats.volume, 0);
+  assert(Math.abs(vol - rec.stats.volume) / rec.stats.volume < 1e-6, 'volume');
+  return `occhio ${r.out.geometries[0].stats.volume.toFixed(1)} mm³ · ${sag!.split(';').pop()!.trim()}`;
+});
 
 await T.step('spalla (T1) tramite l\'operazione dell\'applicazione: 2 solidi validi + superficie di taglio', async () => {
   const t1 = TEST_CASES.find((t) => t.id === 'T1-spalla')!;

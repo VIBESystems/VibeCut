@@ -4,7 +4,8 @@
 
 | Data | Versione | Modifica |
 |---|---|---|
-| 2026-12-11 | 1.4.2 (non rilasciata) | Incastri: al cambio di tipo `removeConnectors` sulla coppia e nuova disposizione al primo `viewRev` successivo (BVH delle geometrie di partenza); anteprima e maniglie tolte dalla parte con la sede. |
+| 2026-12-11 | 1.5.0 (non rilasciata) | Percorsi a forma (`src/path/pathShapes.ts`: `circleAt`, `fitShape`, `shapePath`), modalità Cerchio e forma modificabile in `SurfacePathEditor`; motore: membrana affondata (`capSurface` opzione `sag`, candidati in `cutEngine`) e contatti sul contorno (`findSelfIntersections` predicato `contact`), documentati in `GEOMETRY-ENGINE.md` (1.5.0); manuale cap. 7 e 13. |
+| 2026-12-11 | 1.4.2 | Incastri: al cambio di tipo `removeConnectors` sulla coppia e nuova disposizione al primo `viewRev` successivo (BVH delle geometrie di partenza); anteprima e maniglie tolte dalla parte con la sede. |
 | 2026-12-11 | 1.4.1 | Incastri: "maschio su B / femmina su A" solo nell'interfaccia (ruoli P/S in `connectorTool.tsx`, motore invariato: la parte P è la A del motore); ruolo riconosciuto da `meta.connectors.role`; `applyConnectors` sceglie le geometrie di partenza secondo il ruolo precedente. |
 | 2026-12-09 | 1.4.0 | Incastri: `ConnectorParams.taper` / `taperStart` (facoltativi, assenti = 0) e `taperScale()` in `engine/connectors.ts`; `profileSolid` costruisce il profilo a tratti (smussi + rastremazione); anteprima con lo stesso profilo (`profileGeometry`), etichette A/B (sprite) e maniglie di larghezza trascinabili (`pointerHandler`, `setToolMouse` solo sopra una maniglia) in `app/tools/connectorTool.tsx`; manuale cap. 8. |
 | 2026-12-07 | 1.3.0 | Taglio planare limitato: `PlaneRegion` (centro + semiassi, coordinate (a, b) invarianti per trasformazioni affini) in `engine/planeCut.ts`; split + decompose, poi riunione con `Manifold.add` dei pezzi separati da sezioni fuori zona (union-find, corrispondenza delle facce di taglio per punto interno); facce di taglio con `side` per pezzo; `worldRegionToLocal`/`planeBasis` in `model/planeMath.ts`; manuale cap. 6. |
@@ -185,7 +186,11 @@ perché una sequenza di aggiornamenti riavvia il servizio più volte in pochi se
 
 ## Changelog dell'applicazione
 
-### 1.4.2 – non rilasciata
+### 1.5.0 – non rilasciata
+- Aggiunto: taglio lungo la superficie con modalità Cerchio, ellisse regolabile e adattamento di un percorso a cerchio/ellisse.
+- Corretto: tagli attorno a elementi in rilievo con solco (membrana affondata); contatti di pochi micron sul contorno non più scambiati per auto-intersezioni.
+
+### 1.4.2 – 2026-12-11
 - Corretto: al cambio del tipo d'incastro l'anteprima vecchia restava visibile e gli incastri già creati restavano nella geometria (ora eliminati in automatico, annullabile).
 
 ### 1.4.1 – 2026-12-11
