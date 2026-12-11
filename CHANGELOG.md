@@ -15,6 +15,8 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+## [1.6.0] – 2026-12-11
+
 ### Aggiunto
 - Incastri: nuovo tipo **prolungamento del pezzo tagliato**. Il pezzo staccato (es. l'occhio) continua dentro l'altra parte con la forma del proprio contorno sulla faccia di taglio e si restringe verso la punta; la sede ha la stessa forma con il gioco. Regolabili lunghezza, rientro dal bordo, restringimento e tolleranze.
 - Taglio lungo la superficie: il cerchio/ellisse si può **spostare** (maniglia bianca al centro) e **allargare o restringere** (maniglia arancione sul bordo) trascinandoli nella scena, anche dopo averlo spostato.
