@@ -15,6 +15,9 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+### Modificato
+- Incastri: le etichette **A / B** non stanno più sopra i pezzi ma appena fuori, dal lato opposto all'altra parte, collegate al pezzo da una linea guida. Non coprono più i pezzi piccoli né la zona dell'incastro.
+
 ## [1.6.0] – 2026-12-11
 
 ### Aggiunto

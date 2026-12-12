@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ShapeUtils, BufferGeometry, CanvasTexture, Euler, Float32BufferAttribute, Group, Line, LineBasicMaterial, Matrix4, Mesh, MeshStandardMaterial, Quaternion, Sprite, SpriteMaterial, Vector2, Vector3 } from 'three';
+import { ShapeUtils, BufferGeometry, CanvasTexture, Euler, Float32BufferAttribute, Group, Line, LineBasicMaterial, Matrix4, Mesh, MeshStandardMaterial, PerspectiveCamera, Quaternion, Sprite, SpriteMaterial, Vector2, Vector3 } from 'three';
 import { connectorFrame, extensionProfile, footprintRadius, taperScale, validateParams, type ConnectorParams, type ConnectorPlacement } from '../../engine/connectors';
 import { autoLayout, clearanceAt } from '../../engine/connectorPlacement';
 import { makeFitTest } from './connectorFit';
@@ -219,16 +219,83 @@ function textSprite(text: string, bg: string, height = 0.032, round = false): Sp
   return sp;
 }
 
-/** Etichetta "A · perno" / "B · sede" al centro della parte (spazio locale). */
-function partLabel(ctx: ToolContext, id: string, text: string, color: string): Group | null {
+/**
+ * Etichetta "A · perno" / "B · sede" FUORI dalla parte (spazio locale): sta oltre il bordo
+ * della bounding box, dal lato opposto al partner, collegata al pezzo da una linea guida.
+ * Così non copre mai la parte (nemmeno un pezzo piccolo) né la zona dell'incastro.
+ */
+function partLabel(ctx: ToolContext, id: string, partnerId: string, text: string, color: string): Group | null {
   const o = ctx.viewer.getComponentObjects(id);
   if (!o) return null;
   const geo = o.mesh.geometry;
   if (!geo.boundingBox) geo.computeBoundingBox();
+  const box = geo.boundingBox!;
+  const center = box.getCenter(new Vector3());
+  const half = box.getSize(new Vector3()).multiplyScalar(0.5);
+  // direzione (spazio locale): dal centro del partner verso questa parte, con una spinta verso l'alto
+  o.group.updateMatrixWorld(true);
+  const inv = new Matrix4().copy(o.group.matrixWorld).invert();
+  const dir = new Vector3();
+  const other = ctx.viewer.getComponentObjects(partnerId);
+  if (other && other !== o) {
+    const og = other.mesh.geometry;
+    if (!og.boundingBox) og.computeBoundingBox();
+    other.group.updateMatrixWorld(true);
+    const oc = og.boundingBox!.getCenter(new Vector3()).applyMatrix4(other.group.matrixWorld).applyMatrix4(inv);
+    dir.subVectors(center, oc);
+    if (dir.lengthSq() > 1e-12) dir.normalize();
+  }
+  const upLocal = new Vector3(0, 0, 1).transformDirection(inv);
+  dir.addScaledVector(upLocal, 0.6);
+  if (dir.lengthSq() < 1e-9) dir.copy(upLocal);
+  dir.normalize();
+  // punto d'aggancio: dove la direzione esce dalla bounding box
+  let t = Infinity;
+  for (const k of ['x', 'y', 'z'] as const) if (Math.abs(dir[k]) > 1e-9) t = Math.min(t, half[k] / Math.abs(dir[k]));
+  if (!isFinite(t)) t = 0;
+  const anchor = center.clone().addScaledVector(dir, t);
+
   const g = new Group();
   const sp = textSprite(text, color, 0.036);
-  geo.boundingBox!.getCenter(sp.position);
-  g.add(sp);
+  // linea guida dal centro del pezzo all'etichetta: con depthTest si vede solo fuori dal pezzo.
+  // Geometria unitaria lungo `dir`, allungata con la scala (nessun ricaricamento di buffer).
+  const line = new Line(new BufferGeometry().setFromPoints([new Vector3(), dir.clone()]), new LineBasicMaterial({ color, transparent: true, opacity: 0.9 }));
+  line.position.copy(center);
+  line.scale.setScalar(t);
+  line.renderOrder = 39; // disegnata prima dello sprite (40): qui si aggiornano entrambi
+  line.frustumCulled = false;
+  sp.frustumCulled = false;
+  sp.position.copy(anchor);
+  g.add(line, sp);
+
+  // a ogni frame: l'etichetta resta a GAP pixel oltre il bordo, dal lato giusto sullo schermo
+  const GAP = 28;
+  const w = new Vector3(), s0 = new Vector3(), s1 = new Vector3(), tmp = new Vector3();
+  line.onBeforeRender = (renderer, _scene, camera) => {
+    const cam = camera as PerspectiveCamera;
+    const parent = g.parent;
+    if (!parent) return;
+    const h = renderer.domElement.clientHeight || 1;
+    w.copy(anchor).applyMatrix4(parent.matrixWorld);
+    // unità mondo per pixel alla distanza dell'aggancio
+    const dist = tmp.copy(w).applyMatrix4(cam.matrixWorldInverse).z;
+    const wpp = (2 * Math.abs(dist) * Math.tan(((cam.fov ?? 35) * Math.PI) / 360)) / h;
+    const scale = parent.matrixWorld.getMaxScaleOnAxis() || 1;
+    const L = t + (GAP * wpp) / scale;
+    sp.position.copy(center).addScaledVector(dir, L);
+    line.scale.setScalar(L);
+    // direzione della linea guida sullo schermo (fallback: verso l'alto)
+    s0.copy(center).applyMatrix4(parent.matrixWorld).project(cam);
+    s1.copy(w).project(cam);
+    let sx = s1.x - s0.x, sy = s1.y - s0.y;
+    const len = Math.hypot(sx, sy);
+    if (len < 1e-4) { sx = 0; sy = 1; } else { sx /= len; sy /= len; }
+    // lo sprite è agganciato per il bordo rivolto al pezzo: si estende sempre verso l'esterno
+    const m = Math.max(Math.abs(sx), Math.abs(sy));
+    sp.center.set(0.5 - (0.5 * sx) / m, 0.5 - (0.5 * sy) / m);
+    line.updateMatrixWorld(true);
+    sp.updateMatrixWorld(true);
+  };
   return g;
 }
 
@@ -442,8 +509,8 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
     if (!P || !S) return;
     for (const c of components) if (c.id !== P.id && c.id !== S.id) ctx.viewer.setComponentOverlay(c.id, 'connectorLabel', null);
     const dowel = params.mode === 'dowel';
-    ctx.viewer.setComponentOverlay(P.id, 'connectorLabel', partLabel(ctx, P.id, `${pinL} · ${dowel ? 'sede' : 'perno'}`, dowel ? '#2f6fd6' : '#b8901e'));
-    ctx.viewer.setComponentOverlay(S.id, 'connectorLabel', partLabel(ctx, S.id, `${sockL} · sede`, '#2f6fd6'));
+    ctx.viewer.setComponentOverlay(P.id, 'connectorLabel', partLabel(ctx, P.id, S.id, `${pinL} · ${dowel ? 'sede' : 'perno'}`, dowel ? '#2f6fd6' : '#b8901e'));
+    ctx.viewer.setComponentOverlay(S.id, 'connectorLabel', partLabel(ctx, S.id, P.id, `${sockL} · sede`, '#2f6fd6'));
   }, [ctx, P?.id, S?.id, P?.geometryId, S?.geometryId, viewRev, params.mode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // maniglie: trascinandole si allarga o restringe la sezione dei perni in tempo reale

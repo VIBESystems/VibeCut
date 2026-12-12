@@ -185,7 +185,8 @@ Aggiunge perni e sedi sulle facce di taglio per riassemblare le parti stampate.
    Shift/⌘ + clic, e scegli **Incastri**. I perni sono già proposti: **perpendicolari alla faccia di taglio**
    (il pannello indica l'orientamento, es. *asse orizzontale, X* per un taglio verticale).
    **Inverti A / B** scambia le parti (A riceve il perno, B la sede); nella scena le etichette
-   **A · perno** e **B · sede** indicano quale parte è quale.
+   **A · perno** e **B · sede** indicano quale parte è quale: stanno appena fuori dal pezzo, collegate a
+   lui da una linea dello stesso colore, così non coprono mai i pezzi piccoli.
 2. *Tipo*:
    - **Forma**: perno cilindrico, perno conico, perno rettangolare, personalizzato (poligono a N lati) oppure
      **prolungamento del pezzo tagliato**: il pezzo staccato (es. l'occhio di un amigurumi) continua dentro
