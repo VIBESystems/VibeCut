@@ -13,7 +13,7 @@ import type { SurfaceQuery } from './surfaceQuery';
  * punto medio sulla superficie, finché i tratti sono più corti di `targetLen`.
  * Il risultato è la polilinea che viene mostrata in anteprima e inviata al motore.
  */
-export function densifyPath(ctrl: SurfacePoint[], closed: boolean, q: SurfaceQuery, targetLen = q.meanEdgeLength * 1.5): SurfacePoint[] {
+export function densifyPath(ctrl: SurfacePoint[], closed: boolean, q: SurfaceQuery, targetLen = q.meanEdgeLength * 1.5, along?: Vec3): SurfacePoint[] {
   const out: SurfacePoint[] = [];
   const n = ctrl.length;
   const segs = closed ? n : n - 1;
@@ -22,7 +22,10 @@ export function densifyPath(ctrl: SurfacePoint[], closed: boolean, q: SurfaceQue
       out.push(b);
       return;
     }
-    const m = q.closestPoint(lerp(a.position, b.position, 0.5));
+    // con `along` (contorni proiettati: cerchio, contorno liscio) il punto medio è proiettato
+    // lungo quella direzione: niente salti laterali sui bozzetti della superficie
+    const mid = lerp(a.position, b.position, 0.5);
+    const m = (along && alongHit(mid, along, q, dist(a.position, b.position) + q.meanEdgeLength * 4)) || q.closestPoint(mid);
     if (!m) {
       out.push(b);
       return;
@@ -36,6 +39,16 @@ export function densifyPath(ctrl: SurfacePoint[], closed: boolean, q: SurfaceQue
   for (let i = 0; i < segs; i++) rec(ctrl[i], ctrl[(i + 1) % n], 0);
   if (closed) out.pop(); // l'ultimo coincide con il primo
   return out;
+}
+
+/** Punto di superficie lungo ±dir più vicino a p (null se nessuno entro maxDist). */
+function alongHit(p: Vec3, dir: Vec3, q: SurfaceQuery, maxDist: number): SurfacePoint | null {
+  const a = q.raycast(p, dir, maxDist);
+  const b = q.raycast(p, [-dir[0], -dir[1], -dir[2]], maxDist);
+  const da = a ? dist(a.position, p) : Infinity;
+  const db = b ? dist(b.position, p) : Infinity;
+  const h = da <= db ? a : b;
+  return h ? { position: h.position, faceIndex: h.faceIndex } : null;
 }
 
 /**

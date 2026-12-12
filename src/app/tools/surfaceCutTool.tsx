@@ -6,6 +6,7 @@ import { IconSurfaceCut } from '../components/icons';
 import { NumberField } from '../components/NumberField';
 import { newId, sceneStore, useScene } from '../store/sceneStore';
 import { registerTool, type ToolContext } from './registry';
+import type { ContourLevel } from '../../path/pathShapes';
 import { SurfacePathEditor, type EditMode } from './surfacePathEditor';
 
 /** Percorso salvato nel documento (doc.extras.surfacePaths). */
@@ -30,12 +31,15 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
   const [xray, setXray] = useState(false);
   const [checkSI, setCheckSI] = useState(true);
   const [flatBottom, setFlatBottom] = useState(true);
+  const [smoothLevel, setSmoothLevel] = useState<ContourLevel>('medium');
+  const [autoSmooth, setAutoSmooth] = useState(true);
   const [result, setResult] = useState<{ data: SurfaceCutData; created: string[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const c = selection.length === 1 ? components.find((x) => x.id === selection[0]) : undefined;
 
   if (!editor || editor.viewer !== ctx.viewer) editor = new SurfacePathEditor(ctx.viewer);
   const ed = editor;
+  ed.autoSmooth = autoSmooth ? smoothLevel : null;
 
   useEffect(() => {
     ed.onChange = force;
@@ -147,6 +151,26 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
               Adatta a ellisse
             </button>
           </div>
+          <div className="btn-row">
+            <button
+              onClick={() => (ed.smoothContour(smoothLevel) ? setError(null) : setError('Contorno liscio non applicabile: serve un percorso chiuso attorno a una zona visibile di fronte (occhio, bocca, naso, macchia…). Per un anello attorno a un braccio o al collo usa "Leviga".'))}
+              disabled={!ed.closed || ed.points.length < 5}
+              title="Ricostruisce il contorno con la sua forma generale, proiettato sulla superficie visto di fronte (come il Cerchio): niente dentini sulle superfici bitorzolute"
+            >
+              Contorno liscio
+            </button>
+            <label className="field inline">
+              <select value={smoothLevel} onChange={(e) => setSmoothLevel(e.target.value as ContourLevel)} title="Quanto ammorbidire: forte = forma molto tondeggiante, leggero = conserva più dettagli (angoli della bocca…)">
+                <option value="light">leggero</option>
+                <option value="medium">medio</option>
+                <option value="strong">forte</option>
+              </select>
+            </label>
+          </div>
+          <label className="check small" title="Quando chiudi un percorso disegnato a mano diventa subito un contorno liscio. Annulla punto torna al percorso originale.">
+            <input type="checkbox" checked={autoSmooth} onChange={(e) => setAutoSmooth(e.target.checked)} /> contorno liscio automatico alla chiusura
+          </label>
+          {ed.autoSmoothed && ed.closed && ed.projDir && <p className="hint">Contorno reso liscio in automatico (<i>Annulla punto</i> per tornare a quello disegnato).</p>}
           {ed.shape && (
             <div className="xform-grid two">
               <span>Larghezza (mm)</span>

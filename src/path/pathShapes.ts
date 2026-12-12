@@ -226,3 +226,107 @@ export function planarDistance(s: PathShape, p: Vec3): number {
   const d = sub(p, s.center);
   return Math.hypot(dot(d, s.u), dot(d, s.v));
 }
+
+/** Intensità del contorno liscio: numero di armoniche di Fourier conservate. */
+export const CONTOUR_LEVELS = { strong: 8, medium: 16, light: 32 } as const;
+export type ContourLevel = keyof typeof CONTOUR_LEVELS;
+
+/**
+ * Contorno liscio (1.8.0) di un percorso chiuso disegnato a mano: lo stesso principio del
+ * Cerchio applicato a una forma qualunque.
+ *  1. piano dei minimi quadrati del percorso (normale verso l'osservatore con `normalHint`);
+ *  2. ricampionamento a passo costante e coordinate 2D nel piano;
+ *  3. filtro passa-basso di Fourier sulla curva chiusa (x + iy): restano le prime `harmonics`
+ *     armoniche → la forma generale resta, i dentini dei bozzetti spariscono;
+ *  4. ogni punto viene proiettato sulla superficie LUNGO LA NORMALE (non "al punto più
+ *     vicino", che su superfici bitorzolute salta di lato a ogni bozzetto).
+ * Restituisce null se il percorso non è "a disco" visto lungo la normale (es. un anello
+ * attorno a un braccio): curva 2D non semplice, punti che non trovano la superficie o che
+ * finiscono su un lato nascosto o lontano dal percorso originale.
+ */
+export function smoothContour(points: Vec3[], q: SurfaceQuery, normalHint: Vec3 | undefined, harmonics: number = CONTOUR_LEVELS.medium): { points: SurfacePoint[]; normal: Vec3 } | null {
+  if (points.length < 5) return null;
+  const loop = [...points, points[0]];
+  let total = 0;
+  for (let i = 1; i < loop.length; i++) total += Math.hypot(...sub(loop[i], loop[i - 1]));
+  if (!(total > 0)) return null;
+  // 1–2. ricampionamento e piano
+  const N = 512, step = total / N, pts: Vec3[] = [];
+  let seg = 0, acc = 0;
+  for (let k = 0; k < N; k++) {
+    const target = k * step;
+    while (seg < loop.length - 2 && acc + Math.hypot(...sub(loop[seg + 1], loop[seg])) < target) acc += Math.hypot(...sub(loop[seg + 1], loop[seg++]));
+    const L = Math.hypot(...sub(loop[seg + 1], loop[seg])) || 1;
+    pts.push(add(loop[seg], sub(loop[seg + 1], loop[seg]), Math.min(1, Math.max(0, (target - acc) / L))));
+  }
+  const { mean, vectors } = (() => {
+    const { mean, cov } = covariance(pts);
+    return { mean, vectors: eigSym3(cov).vectors };
+  })();
+  let n = vectors[0];
+  if (normalHint && dot(n, normalHint) < 0) n = [-n[0], -n[1], -n[2]];
+  const [u, v] = basis(n, vectors[2]);
+  const xy = pts.map((p) => {
+    const d = sub(p, mean);
+    return [dot(d, u), dot(d, v)] as [number, number];
+  });
+  // 3. Fourier: coefficienti c_k per |k| ≤ K, ricostruzione su M punti
+  const K = Math.max(2, Math.min(harmonics, N / 4));
+  const coef: [number, number, number][] = [];
+  for (let k = -K; k <= K; k++) {
+    let re = 0, im = 0;
+    for (let j = 0; j < N; j++) {
+      const a = (-2 * Math.PI * k * j) / N, c = Math.cos(a), s = Math.sin(a);
+      re += (xy[j][0] * c - xy[j][1] * s) / N;
+      im += (xy[j][0] * s + xy[j][1] * c) / N;
+    }
+    coef.push([k, re, im]);
+  }
+  const M = Math.max(32, Math.min(240, Math.round(total / (q.meanEdgeLength * 4))));
+  const out2: [number, number][] = [];
+  for (let j = 0; j < M; j++) {
+    let x = 0, y = 0;
+    for (const [k, re, im] of coef) {
+      const a = (2 * Math.PI * k * j) / M, c = Math.cos(a), s = Math.sin(a);
+      x += re * c - im * s;
+      y += re * s + im * c;
+    }
+    out2.push([x, y]);
+  }
+  if (!isSimple2D(out2)) return null;
+  // 4. proiezione lungo la normale: il punto di superficie rivolto verso l'osservatore più
+  // vicino al piano; deve restare vicino al percorso originale
+  let spread = 0;
+  for (const p of pts) spread = Math.max(spread, Math.abs(dot(sub(p, mean), n)));
+  const reach = spread + total / Math.PI + q.meanEdgeLength * 10;
+  const tol = Math.max(spread * 2, total / (2 * Math.PI) * 0.5, q.meanEdgeLength * 4);
+  const out: SurfacePoint[] = [];
+  for (const [x, y] of out2) {
+    const p = add(add(mean, u, x), v, y);
+    let best: { position: Vec3; faceIndex: number } | null = null, bd = Infinity;
+    for (const dir of [n, [-n[0], -n[1], -n[2]] as Vec3]) {
+      const h = q.raycast(p, dir, reach);
+      if (!h || dot(h.normal, n) <= 0) continue; // lato nascosto
+      const d = Math.abs(dot(sub(h.position, mean), n));
+      if (d < bd) (bd = d), (best = h);
+    }
+    if (!best || bd > tol) return null;
+    out.push({ position: best.position, faceIndex: best.faceIndex });
+  }
+  return { points: out, normal: n };
+}
+
+/** Poligono 2D chiuso senza auto-intersezioni (O(n²), n ≤ 240). */
+function isSimple2D(p: [number, number][]): boolean {
+  const n = p.length;
+  const orient = (a: [number, number], b: [number, number], c: [number, number]) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  for (let i = 0; i < n; i++) {
+    const a = p[i], b = p[(i + 1) % n];
+    for (let j = i + 2; j < n; j++) {
+      if (i === 0 && j === n - 1) continue;
+      const c = p[j], d = p[(j + 1) % n];
+      if (orient(a, b, c) * orient(a, b, d) < 0 && orient(c, d, a) * orient(c, d, b) < 0) return false;
+    }
+  }
+  return true;
+}

@@ -14,7 +14,7 @@ import {
 } from 'three';
 import type { SurfacePoint, Vec3 } from '../../engine/types';
 import { densifyPath, resamplePath, smoothPath } from '../../path/pathOps';
-import { circleAt, fitShape, moveShape, planarDistance, projectAlong, shapePath, type PathShape } from '../../path/pathShapes';
+import { circleAt, CONTOUR_LEVELS, fitShape, moveShape, planarDistance, projectAlong, shapePath, smoothContour, type ContourLevel, type PathShape } from '../../path/pathShapes';
 import { createSurfaceQuery, type SurfaceQuery } from '../../path/surfaceQuery';
 import type { SceneViewer } from '../../viewer/SceneViewer';
 
@@ -24,6 +24,7 @@ interface Snap {
   points: SurfacePoint[];
   closed: boolean;
   shape: PathShape | null;
+  projDir: Vec3 | null;
 }
 
 /**
@@ -50,6 +51,15 @@ export class SurfacePathEditor {
   onChange: (() => void) | null = null;
   /** forma geometrica da cui derivano i punti (null = percorso libero) */
   shape: PathShape | null = null;
+  /**
+   * Direzione di proiezione del contorno (cerchio/ellisse o contorno liscio): i tratti tra i
+   * punti vengono proiettati lungo questa direzione invece che "al punto più vicino".
+   */
+  projDir: Vec3 | null = null;
+  /** contorno liscio automatico alla chiusura di un percorso disegnato (impostato dallo strumento) */
+  autoSmooth: ContourLevel | null = 'medium';
+  /** true se l'ultima chiusura ha reso liscio il contorno in automatico */
+  autoSmoothed = false;
   private circleCenter: Vec3 | null = null;
   /** maniglia della forma trascinata: centro (sposta) o bordo (allarga/restringe) */
   private shapeDrag: 'move' | 'size' | null = null;
@@ -85,6 +95,7 @@ export class SurfacePathEditor {
       this.points = [];
       this.closed = false;
       this.shape = null;
+      this.projDir = null;
       this.undoStack = [];
       this.redoStack = [];
     }
@@ -118,9 +129,10 @@ export class SurfacePathEditor {
 
   // ---------------------------------------------------------------- cronologia locale
   private snapshot() {
-    this.undoStack.push({ points: this.points.slice(), closed: this.closed, shape: this.shape });
+    this.undoStack.push({ points: this.points.slice(), closed: this.closed, shape: this.shape, projDir: this.projDir });
     // ogni modifica rende il percorso "libero": applyShape reimposta la forma dopo lo snapshot
     this.shape = null;
+    this.autoSmoothed = false;
     if (this.undoStack.length > 300) this.undoStack.shift();
     this.redoStack = [];
   }
@@ -133,20 +145,22 @@ export class SurfacePathEditor {
   undo(): boolean {
     const s = this.undoStack.pop();
     if (!s) return false;
-    this.redoStack.push({ points: this.points, closed: this.closed, shape: this.shape });
+    this.redoStack.push({ points: this.points, closed: this.closed, shape: this.shape, projDir: this.projDir });
     this.points = s.points;
     this.closed = s.closed;
     this.shape = s.shape;
+    this.projDir = s.projDir;
     this.update();
     return true;
   }
   redo(): boolean {
     const s = this.redoStack.pop();
     if (!s) return false;
-    this.undoStack.push({ points: this.points, closed: this.closed, shape: this.shape });
+    this.undoStack.push({ points: this.points, closed: this.closed, shape: this.shape, projDir: this.projDir });
     this.points = s.points;
     this.closed = s.closed;
     this.shape = s.shape;
+    this.projDir = s.projDir;
     this.update();
     return true;
   }
@@ -177,6 +191,29 @@ export class SurfacePathEditor {
     this.snapshot();
     this.closed = true;
     this.update();
+    // percorso disegnato a mano: contorno liscio automatico (annullabile con "Annulla punto");
+    // se il percorso non è "a disco" (es. anello attorno a un braccio) resta com'è
+    this.autoSmoothed = false;
+    if (this.autoSmooth && !this.projDir) {
+      this.autoSmoothed = this.smoothContour(this.autoSmooth);
+      this.onChange?.();
+    }
+  }
+  /**
+   * Contorno liscio: forma generale del percorso chiuso, proiettata sulla superficie lungo la
+   * normale del suo piano (come il Cerchio). false se non è applicabile.
+   */
+  smoothContour(level: ContourLevel = 'medium'): boolean {
+    if (!this.closed || this.points.length < 5 || !this.query) return false;
+    const pts = this.dense.map((p) => p.position);
+    const c = pts.reduce((a, p) => [a[0] + p[0] / pts.length, a[1] + p[1] / pts.length, a[2] + p[2] / pts.length] as Vec3, [0, 0, 0] as Vec3);
+    const r = smoothContour(pts, this.query, this.viewDir(c), CONTOUR_LEVELS[level]);
+    if (!r) return false;
+    this.snapshot();
+    this.points = r.points;
+    this.projDir = r.normal;
+    this.update();
+    return true;
   }
   reopen() {
     if (!this.closed) return;
@@ -203,6 +240,7 @@ export class SurfacePathEditor {
     if (!pts) return false;
     if (snapshot) this.snapshot();
     this.shape = s;
+    this.projDir = s.normal;
     this.points = pts;
     this.closed = true;
     this.update();
@@ -417,7 +455,8 @@ export class SurfacePathEditor {
       this.onChange?.();
       return;
     }
-    this.dense = this.points.length >= 2 ? densifyPath(this.points, this.closed, this.query) : this.points.slice();
+    if (!this.points.length) this.projDir = null;
+    this.dense = this.points.length >= 2 ? densifyPath(this.points, this.closed, this.query, undefined, this.projDir ?? undefined) : this.points.slice();
     const objs = this.viewer.getComponentObjects(this.componentId);
     const group = new Group();
     if (objs) {

@@ -15,6 +15,12 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+### Aggiunto
+- Taglio lungo la superficie: **contorno liscio**. Quando chiudi un percorso disegnato a mano attorno a una zona (bocca, naso, macchia…), il contorno viene ricostruito con la sua forma generale e proiettato sulla superficie visto di fronte, come il Cerchio: sui modelli bitorzoluti (amigurumi, modelli fatti con l'IA) non segue più ogni bozzetto e il taglio non viene più rifiutato. Intensità leggera / media / forte, pulsante manuale e opzione automatica (attiva di serie); *Annulla punto* torna al percorso disegnato.
+
+### Modificato
+- Cerchio ed ellisse: anche i tratti tra un punto e l'altro sono proiettati visti di fronte, per un contorno ancora più regolare.
+
 ## [1.7.0] – 2026-12-12
 
 ### Aggiunto

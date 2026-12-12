@@ -13,7 +13,7 @@ import { runOperation } from '../src/model/operations';
 import '../src/model/registerAllOperations';
 import type { SurfaceCutData } from '../src/model/surfaceCutOps';
 import { densifyPath, smoothPath } from '../src/path/pathOps';
-import { circleAt, fitShape, shapePath, type PathShape } from '../src/path/pathShapes';
+import { circleAt, CONTOUR_LEVELS, fitShape, shapePath, smoothContour, type PathShape } from '../src/path/pathShapes';
 import { createSurfaceQuery, type SurfaceQuery } from '../src/path/surfaceQuery';
 import { ringByRays, TEST_CASES } from '../src/testing/testCases';
 import { assert, loadModel, Suite } from './lib/harness';
@@ -216,6 +216,73 @@ await T.step('1.7.0 – 30 cerchi casuali: il fondo piatto non fa mai fallire un
   }
   assert(tried >= 20 && flatApplied >= tried / 2, `provati ${tried}, fondo piatto applicato ${flatApplied}`);
   return `${tried} cerchi: membrana ${memOk} validi, fondo piatto ${flatOk} validi (${flatApplied} con fondo piatto, ${flatOk - flatApplied} ripiego)`;
+});
+
+/** Somma degli angoli di svolta (rad) del percorso proiettato sul piano di normale n: 2π = liscio e convesso. */
+const turning = (pts: SurfacePoint[], n: Vec3) => {
+  const [u, v] = (() => {
+    const h: Vec3 = Math.abs(n[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
+    const d = h[0] * n[0] + h[1] * n[1] + h[2] * n[2];
+    let a: Vec3 = [h[0] - n[0] * d, h[1] - n[1] * d, h[2] - n[2] * d];
+    const l = Math.hypot(...a); a = [a[0] / l, a[1] / l, a[2] / l];
+    return [a, [n[1] * a[2] - n[2] * a[1], n[2] * a[0] - n[0] * a[2], n[0] * a[1] - n[1] * a[0]] as Vec3];
+  })();
+  const xy = pts.map((p) => [p.position[0] * u[0] + p.position[1] * u[1] + p.position[2] * u[2], p.position[0] * v[0] + p.position[1] * v[1] + p.position[2] * v[2]]);
+  let t = 0;
+  for (let i = 0; i < xy.length; i++) {
+    const a = xy[(i - 1 + xy.length) % xy.length], b = xy[i], c = xy[(i + 1) % xy.length];
+    const a1 = Math.atan2(b[1] - a[1], b[0] - a[0]), a2 = Math.atan2(c[1] - b[1], c[0] - b[0]);
+    let d = a2 - a1;
+    while (d > Math.PI) d -= 2 * Math.PI;
+    while (d < -Math.PI) d += 2 * Math.PI;
+    t += Math.abs(d);
+  }
+  return t;
+};
+
+await T.step('1.8.0 – contorno liscio: percorso a mano su una testa "a punti d\'uncinetto"', async () => {
+  // sfera r 20 con bozzetti regolari (come i punti di un amigurumi): spostamento radiale fino a 0,5 mm
+  const sph = wasm.Manifold.sphere(20, 320);
+  const m = sph.getMesh();
+  sph.delete();
+  const P = new Float32Array(m.vertProperties);
+  for (let i = 0; i < P.length; i += 3) {
+    const x = P[i], y = P[i + 1], z = P[i + 2], r = Math.hypot(x, y, z);
+    const th = Math.atan2(z, x), ph = Math.acos(Math.max(-1, Math.min(1, y / r)));
+    const k = 1 + (0.5 * Math.abs(Math.sin(18 * th) * Math.sin(18 * ph))) / r;
+    P[i] *= k; P[i + 1] *= k; P[i + 2] *= k;
+  }
+  const rec = store.create({ positions: P, indices: new Uint32Array(m.triVerts) }, 'testa a punti');
+  const q = queryOf(rec);
+  // percorso "a mano" attorno a una zona tipo bocca: ellisse 7×4 mm con tremolio ±10%, punti agganciati al più vicino
+  const base = circleAt([0, -20, 0], 5, q, [0, -1, 0])!;
+  let seed = 11;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
+  const hand = shapePath({ ...base, ra: 7, rb: 4 }, q, 90)!.map((p) => {
+    const d: Vec3 = [p.position[0] - base.center[0], p.position[1] - base.center[1], p.position[2] - base.center[2]];
+    const k = 1 + 0.1 * rnd();
+    const h = q.closestPoint([base.center[0] + d[0] * k, base.center[1] + d[1] * k, base.center[2] + d[2] * k])!;
+    return { position: h.position, faceIndex: h.faceIndex };
+  });
+  const rawDense = densifyPath(hand, true, q);
+  const raw = await cut(rec, rawDense, true);
+  const sm = smoothContour(rawDense.map((p) => p.position), q, [0, -1, 0], CONTOUR_LEVELS.medium)!;
+  assert(!!sm, 'contorno liscio non applicabile');
+  const smDense = densifyPath(sm.points, true, q, undefined, sm.normal);
+  const tRaw = turning(rawDense, sm.normal), tSm = turning(smDense, sm.normal);
+  assert(tSm < tRaw * 0.25 && tSm < 2 * Math.PI * 2.5, `svolta liscio ${tSm.toFixed(1)} vs a mano ${tRaw.toFixed(1)}`);
+  const r = await cut(rec, smDense, true);
+  assert(r.ok, r.ok ? '' : r.message);
+  assert(r.data.analyses.every(solid), 'parti non valide');
+  return `a mano: svolta ${tRaw.toFixed(1)} rad, taglio ${raw.ok ? 'riuscito' : 'rifiutato'} · liscio: svolta ${tSm.toFixed(1)} rad (2π = ${(2 * Math.PI).toFixed(1)}), taglio riuscito${r.data.report.flatCap?.applied ? ' con fondo piatto' : ''}`;
+});
+
+await T.step('1.8.0 – contorno liscio: non applicabile a un anello attorno a un arto', () => {
+  const t1 = TEST_CASES.find((t) => t.id === 'T1-spalla')!;
+  const d = densifyPath(t1.buildControlPoints(qStd), true, qStd);
+  const sm = smoothContour(d.map((p) => p.position), qStd, [0, -1, 0]);
+  assert(sm === null, 'applicato a un anello attorno al braccio');
+  return 'rifiutato (resta il percorso originale)';
 });
 
 await T.step('spalla (T1) tramite l\'operazione dell\'applicazione: 2 solidi validi + superficie di taglio', async () => {

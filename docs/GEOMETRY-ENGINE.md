@@ -75,6 +75,16 @@ l'orientamento: `splitEdge` (1 spigolo → 2, le due facce adiacenti → 4) e `s
   del cerchio si adatta alla superficie (PCA dell'anello proiettato, 3 iterazioni); `fitShape` ricava
   cerchio/ellisse da un percorso chiuso (piano dei minimi quadrati, assi dalla covarianza dei punti
   ricampionati a passo costante: semiasse ≈ √(2·varianza)).
+- **Contorno liscio** (`smoothContour`, dalla 1.8.0): su superfici bitorzolute (punti d'uncinetto, rumore dei
+  modelli generati con l'IA) il "punto più vicino" della densificazione salta di lato a ogni bozzetto e il
+  contorno diventa una seghettatura che il taglio rifiuta (auto-intersezioni). Un percorso chiuso viene
+  ricampionato (512 punti), portato nel suo piano dei minimi quadrati (normale verso l'osservatore), filtrato
+  con Fourier sulla curva chiusa x + iy (restano 8 / 16 / 32 armoniche: forte / medio / leggero) e riproiettato
+  lungo la normale (raycast ±n, solo facce rivolte verso n, entro una tolleranza dal piano). Rifiutato (null)
+  se la curva 2D non è semplice o un punto non trova la superficie: es. un anello attorno a un braccio.
+  Per i contorni proiettati (forme e contorno liscio) anche `densifyPath` proietta i punti medi lungo la stessa
+  direzione (parametro `along`) invece del punto più vicino. Test: testa a punti d'uncinetto, percorso a mano
+  con tremolio ±10%: svolta totale 98,9 → 11,2 rad (2π = 6,3), taglio rifiutato → riuscito.
 
 ## 5. Separazione (`cutEngine.ts`)
 

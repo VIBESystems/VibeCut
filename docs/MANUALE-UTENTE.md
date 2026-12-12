@@ -160,6 +160,13 @@ taglio che non deve essere piana.
    (funzionano anche in *Naviga*, e *Annulla punto* annulla ogni spostamento). Poi regola
    **Larghezza** e **Altezza** (mm) per farne un'ellisse. Hai già disegnato un percorso a mano attorno alla
    zona? **Adatta a cerchio** / **Adatta a ellisse** lo sostituiscono con la forma che meglio lo approssima.
+   **Contorno liscio** (per qualunque forma: bocca, macchia, naso…): quando chiudi un percorso disegnato a
+   mano, il contorno viene ricostruito in automatico con la sua forma generale e proiettato sulla superficie
+   *visto di fronte*, come il Cerchio. Sui modelli bitorzoluti (amigurumi, modelli fatti con l'IA) il
+   percorso a mano segue ogni bozzetto e diventa seghettato, e il taglio verrebbe rifiutato. L'intensità
+   (*leggero* conserva più dettagli, come gli angoli della bocca; *forte* arrotonda di più) si sceglie accanto
+   al pulsante **Contorno liscio**, che puoi anche premere a mano. *Annulla punto* torna al percorso
+   disegnato. Per gli anelli attorno a braccia o collo non si applica: lì usa *Leviga*.
 4. Strumenti del percorso: **Annulla punto**, **Ripeti**, rimuovi ultimo, svuota, **Chiudi percorso** /
    **Riapri**, **Leviga** (addolcisce gli zig-zag), **Ricampiona** (punti equidistanti).
    **raggi X** mostra il percorso anche dietro il modello.
@@ -173,7 +180,8 @@ taglio che non deve essere piana.
 
 **Consigli**: il percorso deve girare completamente attorno alla zona da staccare e non incrociarsi;
 attorno a un foro o a una maniglia (es. un anello) un solo percorso non separa il modello. Percorsi molto
-frastagliati vengono rifiutati: usa *Leviga*, oppure *Cerchio* / *Adatta a ellisse* per le zone tonde.
+frastagliati vengono rifiutati: lascia attivo il *contorno liscio automatico*, oppure usa *Cerchio* /
+*Adatta a ellisse* per le zone tonde e *Leviga* per gli anelli attorno a braccia e collo.
 Attorno a un elemento in rilievo circondato da un solco (es. l'occhio di un amigurumi) la superficie di
 taglio viene fatta scendere in automatico dentro il pezzo, così l'elemento si stacca con una base a
 calotta (il rapporto indica di quanti millimetri). Il messaggio d'errore indica sempre il motivo.
