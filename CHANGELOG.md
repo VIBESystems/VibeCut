@@ -15,6 +15,9 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+### Aggiunto
+- Taglio lungo la superficie: opzione **fondo piatto (per incastri)**, attiva di serie. La parte staccata (occhio, bocca, naso…) ha il retro piano, come un tappo, invece di una faccia curva che segue la forma del contorno: perni e prolungamenti hanno un appoggio piatto. Se in quella zona non è possibile (es. anello attorno a un braccio) si usa la superficie normale, con un avviso.
+
 ## [1.6.1] – 2026-12-12
 
 ### Modificato

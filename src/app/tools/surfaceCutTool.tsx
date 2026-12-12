@@ -29,6 +29,7 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
   const [, force] = useReducer((x: number) => x + 1, 0);
   const [xray, setXray] = useState(false);
   const [checkSI, setCheckSI] = useState(true);
+  const [flatBottom, setFlatBottom] = useState(true);
   const [result, setResult] = useState<{ data: SurfaceCutData; created: string[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const c = selection.length === 1 ? components.find((x) => x.id === selection[0]) : undefined;
@@ -76,7 +77,7 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
   const run = async () => {
     if (!c || !ed.closed) return;
     setError(null);
-    const r = await ctx.models.surfaceCut(c.id, ed.getDense(), ed.points, checkSI);
+    const r = await ctx.models.surfaceCut(c.id, ed.getDense(), ed.points, checkSI, flatBottom);
     if (r) {
       setResult({ data: r.data as unknown as SurfaceCutData, created: r.created });
       ed.setMode('navigate');
@@ -179,6 +180,9 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
             </button>
           </div>
           <h3>Taglio</h3>
+          <label className="check small" title="La parte staccata ha il retro piatto (come un tappo) invece di una superficie curva che segue il contorno: ideale per perni e prolungamenti">
+            <input type="checkbox" checked={flatBottom} onChange={(e) => setFlatBottom(e.target.checked)} /> fondo piatto (per incastri)
+          </label>
           <label className="check small">
             <input type="checkbox" checked={checkSI} onChange={(e) => setCheckSI(e.target.checked)} /> verifica auto-intersezioni (consigliata)
           </label>

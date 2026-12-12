@@ -598,13 +598,13 @@ export class ModelService {
    * densificato nello spazio locale della geometria; `control` = punti di
    * controllo (salvati nelle parti per poter riprendere il percorso).
    */
-  async surfaceCut(id: string, path: SurfacePoint[], control: SurfacePoint[], checkSelfIntersections: boolean) {
+  async surfaceCut(id: string, path: SurfacePoint[], control: SurfacePoint[], checkSelfIntersections: boolean, flatBottom = false) {
     const c = this.component(id);
     if (!c) return null;
     let created: string[] = [];
     const r = await this.runOperation(
       `Taglio lungo la superficie: ${c.name}`,
-      { type: 'surfaceCut', geometryId: c.geometryId, path, checkSelfIntersections },
+      { type: 'surfaceCut', geometryId: c.geometryId, path, checkSelfIntersections, flatBottom },
       (doc, geoms, data) => {
         const ids = geoms.map(() => newId('c'));
         const cutId = newId('cut');

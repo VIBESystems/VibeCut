@@ -17,6 +17,7 @@ import { runOperation } from '../src/model/operations';
 import '../src/model/registerAllOperations';
 import type { SurfaceCutData } from '../src/model/surfaceCutOps';
 import { densifyPath } from '../src/path/pathOps';
+import { circleAt, shapePath } from '../src/path/pathShapes';
 import { createSurfaceQuery } from '../src/path/surfaceQuery';
 import { TEST_CASES } from '../src/testing/testCases';
 import { assert, loadModel, near, Suite } from './lib/harness';
@@ -128,6 +129,31 @@ await T.step('1.6.0 – prolungamento: il braccio staccato si prolunga nel busto
   const rBad = await conn(arm, body, [{ point: prof.point, axis }], { ...p, inset: 50 });
   assert(!rBad.ok && /rientro/.test(rBad.message), rBad.ok ? 'accettato' : rBad.message);
   return `profilo ${prof.profile[0].length} punti, faccia profonda ${(prof.profileZ[1] - prof.profileZ[0]).toFixed(2)} mm · perno +${pin.toFixed(1)} mm³, sede −${hole.toFixed(1)} mm³, compenetrazione ${ov.toExponential(1)}`;
+});
+
+await T.step('1.7.0 – occhio tagliato con fondo piatto: prolungamento con la forma del contorno, faccia piana', async () => {
+  const hit = q.raycast([0, -200, 105], [0, 1, 0])!;
+  const sh = circleAt(hit.position, 4, q, [0, -1, 0])!;
+  const path = densifyPath(shapePath(sh, q)!, true, q);
+  const out: string[] = [];
+  for (const flatBottom of [true, false]) {
+    const cut = await runOperation({ type: 'surfaceCut', geometryId: hum.id, path, checkSelfIntersections: true, flatBottom }, ctx);
+    const d = cut.data as unknown as SurfaceCutData;
+    const [eye, head] = cut.geometries;
+    if (flatBottom) assert(!!d.report.flatCap?.applied, 'fondo piatto non applicato');
+    const axis = d.cutFace.normal.map((v) => -v) as Vec3; // dall'occhio verso la testa
+    const prof = extensionProfile(d.cutFace.positions, d.cutFace.indices, axis)!;
+    assert(!!prof && prof.profile.length === 1, 'profilo');
+    const p: ConnectorParams = { ...base, shape: 'extension', height: 2, inset: 0.6, taper: 20, taperStart: 40, tolerance: 0.1, profile: prof.profile, profileZ: prof.profileZ };
+    const r = await conn(eye, head, [{ point: prof.point, axis }], p);
+    if (flatBottom) assert(r.ok, r.ok ? '' : r.message);
+    if (r.ok) {
+      assert(overlap(r.out.geometries[0].mesh, r.out.geometries[1].mesh) < 1e-3, 'compenetrazione');
+      assert(r.data.analyses.every((a) => a.topology.closed && a.manifold.ok), 'parti non valide');
+    }
+    out.push(`${flatBottom ? 'fondo piatto' : 'membrana'}: faccia profonda ${(prof.profileZ[1] - prof.profileZ[0]).toFixed(2)} mm, ${r.ok ? `perno +${(r.data.volumes.aAfter - r.data.volumes.aBefore).toFixed(1)} mm³` : 'rifiutato: ' + r.message.slice(0, 80)}`);
+  }
+  return out.join(' · ');
 });
 
 // --- blocco tagliato con un piano: faccia planare ampia, per forme e parametri

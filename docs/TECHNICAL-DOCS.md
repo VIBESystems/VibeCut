@@ -4,7 +4,8 @@
 
 | Data | Versione | Modifica |
 |---|---|---|
-| 2026-12-12 | 1.6.1 (non rilasciata) | Incastri: etichette A/B (`partLabel` in `connectorTool.tsx`) fuori dalla bounding box della parte, dal lato opposto al partner, con linea guida; distanza in pixel e ancoraggio dello sprite (`center`) aggiornati in `onBeforeRender` della linea; manuale cap. 8. |
+| 2026-12-12 | 1.7.0 (non rilasciata) | Taglio lungo la superficie: fondo piatto (`capSurface` opzione `flat`, `CutOptions.flatCap`, `report.flatCap`, richiesta `surfaceCut.flatBottom`, nuovo tentativo con la membrana se le verifiche falliscono), documentato in `GEOMETRY-ENGINE.md` (1.7.0); casella nello strumento; manuale cap. 7. |
+| 2026-12-12 | 1.6.1 | Incastri: etichette A/B (`partLabel` in `connectorTool.tsx`) fuori dalla bounding box della parte, dal lato opposto al partner, con linea guida; distanza in pixel e ancoraggio dello sprite (`center`) aggiornati in `onBeforeRender` della linea; manuale cap. 8. |
 | 2026-12-11 | 1.6.0 | Incastri: `shape: 'extension'` (`ConnectorParams.profile` / `profileZ` / `inset`, `extensionSolid` = estrusione Manifold `CrossSection` con `offset` per rientro e gioco, perno ∩ modello originale; `extensionProfile()` ricava contorni e quote dalla faccia di taglio), anteprima `extensionGeometry`; coppia collegata riconosciuta senza controllo "sulla superficie" (`sharedFaces`); `pathShapes.moveShape` / `planarDistance` e maniglie centro/bordo in `SurfacePathEditor`; manuale cap. 7, 8 e 13. |
 | 2026-12-11 | 1.5.0 | Percorsi a forma (`src/path/pathShapes.ts`: `circleAt`, `fitShape`, `shapePath`), modalità Cerchio e forma modificabile in `SurfacePathEditor`; motore: membrana affondata (`capSurface` opzione `sag`, candidati in `cutEngine`) e contatti sul contorno (`findSelfIntersections` predicato `contact`), documentati in `GEOMETRY-ENGINE.md` (1.5.0); manuale cap. 7 e 13. |
 | 2026-12-11 | 1.4.2 | Incastri: al cambio di tipo `removeConnectors` sulla coppia e nuova disposizione al primo `viewRev` successivo (BVH delle geometrie di partenza); anteprima e maniglie tolte dalla parte con la sede. |
@@ -188,7 +189,10 @@ perché una sequenza di aggiornamenti riavvia il servizio più volte in pochi se
 
 ## Changelog dell'applicazione
 
-### 1.6.1 – non rilasciata
+### 1.7.0 – non rilasciata
+- Aggiunto: fondo piatto nel taglio lungo la superficie (retro piano per perni e prolungamenti).
+
+### 1.6.1 – 2026-12-12
 - Modificato: etichette A/B degli incastri fuori dai pezzi, collegate da una linea guida (non coprono più i pezzi piccoli).
 
 ### 1.6.0 – 2026-12-11

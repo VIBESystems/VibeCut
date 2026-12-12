@@ -11,7 +11,7 @@ import { registerOperation } from './operations';
  */
 declare module './operations' {
   interface OperationRegistry {
-    surfaceCut: { type: 'surfaceCut'; geometryId: string; path: SurfacePoint[]; checkSelfIntersections: boolean };
+    surfaceCut: { type: 'surfaceCut'; geometryId: string; path: SurfacePoint[]; checkSelfIntersections: boolean; /** fondo piatto (1.7.0); assente = membrana */ flatBottom?: boolean };
   }
 }
 
@@ -91,7 +91,16 @@ registerOperation('surfaceCut', async (req, { store, manifold, progress }) => {
   const wasm = await manifold();
   let res;
   try {
-    res = cutMeshAlongPath(src.mesh, req.path, { manifold: wasm, checkSelfIntersections: req.checkSelfIntersections, onProgress: progress });
+    res = cutMeshAlongPath(src.mesh, req.path, { manifold: wasm, checkSelfIntersections: req.checkSelfIntersections, flatCap: !!req.flatBottom, onProgress: progress });
+    // fondo piatto che non supera le verifiche (es. la parete attraversa la superficie):
+    // si riprova con la superficie di taglio normale, già validata
+    if (!res.report.ok && res.report.flatCap?.applied) {
+      progress('Fondo piatto non valido: riprovo con la superficie normale');
+      const retry = cutMeshAlongPath(src.mesh, req.path, { manifold: wasm, checkSelfIntersections: req.checkSelfIntersections, onProgress: progress });
+      retry.report.flatCap = { requested: true, applied: false };
+      retry.report.warnings.unshift('Fondo piatto non possibile: in quella zona il tappo piatto attraversa la superficie del modello. Usata la superficie di taglio normale.');
+      res = retry;
+    }
   } catch (e) {
     if (e instanceof CutError) throw new Error(friendlyCutError(e));
     throw e;

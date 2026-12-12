@@ -180,6 +180,28 @@ punti fuori) con qualsiasi contorno, liscio o frastagliato. Modifiche, entrambe 
 - Test: `test:surfacecut` (cerchio sulla testa, adattamento da un percorso frastagliato, sfera con solco
   attorno a un "occhio" → membrana affondata con tutte le verifiche).
 
+### 1.7.0 – fondo piatto (superficie di taglio a "tappo")
+**Necessità documentata**: per occhi, bocca, naso tagliati con il cerchio la membrana (armonica o affondata)
+segue la curvatura del contorno: la faccia della parte staccata non è piana, il perno non ha un appoggio
+piatto e il prolungamento a volte non si adatta. Modifica **aggiuntiva e facoltativa** (`CutOptions.flatCap`,
+richiesta `surfaceCut.flatBottom`; senza l'opzione i candidati e il risultato sono identici a prima):
+- `capSurface.ts`, opzione `flat: { direction, offset }`: stessa triangolazione 2D; tutti i vertici interni
+  vanno su un piano perpendicolare alla normale di proiezione, `offset` mm oltre il vertice del contorno più
+  interno lungo `direction`. Il cap diventa una parete stretta (larga circa un lato, dal contorno al piano) e
+  una faccia piana. Resta un grafico d'altezza sul piano di proiezione → nessuna auto-intersezione del cap.
+- `cutEngine.ts`: con `flatCap` si provano PRIMA i candidati piatti (normale di Newell e normale della
+  superficie; offset = max(k × raggio equivalente, ¼ dello spigolo medio), k = 0,04 … 1), poi i candidati
+  normali come ripiego, con avviso. Applicato solo a contorni "a disco": coerenza delle normali lungo il
+  contorno |Σn| / Σ|n| > 0,5 (un anello attorno a un arto ha coerenza bassa → avviso, membrana normale).
+  Il contenimento per i candidati piatti testa anche un punto a ¾ di ogni triangolo di parete (i triangoli che
+  toccano il contorno sono altrimenti esclusi). `report.flatCap = { requested, applied, offset }`.
+- `surfaceCutOps.ts`: se il taglio piatto non supera le verifiche (es. parete che attraversa la superficie),
+  si ripete con la superficie normale e un avviso.
+- Test: `test:surfacecut` (cerchio sulla testa: 78% dell'area della faccia su un piano, membrana 0%; sfera con
+  solco; anello sulla spalla → ripiego; 30 cerchi casuali: con il fondo piatto 25 validi, con la membrana 21,
+  nessun caso valido con la membrana e rifiutato col fondo piatto), `test:connectors` (prolungamento
+  sull'occhio con fondo piatto).
+
 ### Altri moduli del motore (Fasi 3–8)
 | Modulo | Funzione |
 |---|---|

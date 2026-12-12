@@ -32,9 +32,9 @@ const queryOf = (rec: GeometryRecord): SurfaceQuery => {
 };
 const solid = (d: SurfaceCutData['analyses'][number]) => d.topology.closed && d.manifold.ok && d.invertedShells === 0 && d.topology.inconsistentOrientationEdges === 0;
 
-async function cut(rec: GeometryRecord, path: SurfacePoint[]) {
+async function cut(rec: GeometryRecord, path: SurfacePoint[], flatBottom = false) {
   try {
-    const out = await runOperation({ type: 'surfaceCut', geometryId: rec.id, path, checkSelfIntersections: true }, ctx);
+    const out = await runOperation({ type: 'surfaceCut', geometryId: rec.id, path, checkSelfIntersections: true, flatBottom }, ctx);
     const data = out.data as unknown as SurfaceCutData;
     return { ok: true as const, out, data };
   } catch (e) {
@@ -121,6 +121,101 @@ await T.step('1.5.0 – occhio con solco attorno (zona incavata): membrana affon
   const vol = r.out.geometries.reduce((a, g) => a + g.stats.volume, 0);
   assert(Math.abs(vol - rec.stats.volume) / rec.stats.volume < 1e-6, 'volume');
   return `occhio ${r.out.geometries[0].stats.volume.toFixed(1)} mm³ · ${sag!.split(';').pop()!.trim()}`;
+});
+
+/** Frazione dell'area della faccia di taglio che giace su un piano (normale = normale media). */
+const flatShare = (f: SurfaceCutData['cutFace']) => {
+  const P = f.positions, I = f.indices;
+  // piano: quello del triangolo più "profondo" lungo la normale (il fondo)
+  let deep = -Infinity;
+  for (let i = 0; i < P.length; i += 3) deep = Math.max(deep, -(P[i] * f.normal[0] + P[i + 1] * f.normal[1] + P[i + 2] * f.normal[2]));
+  let onPlane = 0, total = 0;
+  for (let t = 0; t < I.length; t += 3) {
+    const a = 3 * I[t], b = 3 * I[t + 1], c = 3 * I[t + 2];
+    const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
+    const ar = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2;
+    total += ar;
+    const h = [a, b, c].map((k) => Math.abs(-(P[k] * f.normal[0] + P[k + 1] * f.normal[1] + P[k + 2] * f.normal[2]) - deep));
+    if (Math.max(...h) < 1e-3) onPlane += ar;
+  }
+  return onPlane / total;
+};
+
+await T.step('1.7.0 – fondo piatto: cerchio sulla testa, la parte staccata ha il retro piano', async () => {
+  const s = circleAt(headHit.position, 4, qStd, [0, -1, 0])!;
+  const path = densifyPath(shapePath(s, qStd)!, true, qStd);
+  const r = await cut(std, path, true);
+  assert(r.ok, r.ok ? '' : r.message);
+  assert(r.data.analyses.every(solid), 'parti non valide');
+  assert(!!r.data.report.flatCap?.applied, 'fondo piatto non applicato: ' + r.data.report.warnings.join(' '));
+  const share = flatShare(r.data.cutFace);
+  assert(share > 0.6, `solo ${(share * 100).toFixed(0)}% della faccia è piana`);
+  const vol = r.out.geometries.reduce((a, g) => a + g.stats.volume, 0);
+  assert(Math.abs(vol - V0) / V0 < 1e-6, 'volume');
+  const membrane = await cut(std, path, false);
+  assert(membrane.ok && flatShare(membrane.data.cutFace) < share, 'la membrana è già piana?');
+  return `fondo a ${r.data.report.flatCap!.offset!.toFixed(2)} mm, ${(share * 100).toFixed(0)}% dell'area piana (membrana ${(flatShare(membrane.data.cutFace) * 100).toFixed(0)}%) · staccata ${r.out.geometries[0].stats.volume.toFixed(1)} mm³`;
+});
+
+await T.step('1.7.0 – fondo piatto: occhio con solco attorno (zona incavata)', async () => {
+  const sph = wasm.Manifold.sphere(20, 384);
+  const ring = wasm.CrossSection.circle(0.6, 48).translate([3.2, 0]);
+  const tor0 = wasm.Manifold.revolve(ring, 192);
+  const tor = tor0.rotate([90, 0, 0]).translate([0, -Math.sqrt(400 - 3.2 * 3.2), 0]);
+  const head = sph.subtract(tor);
+  const hm = head.getMesh();
+  [sph, ring, tor0, tor, head].forEach((x: { delete(): void }) => x.delete());
+  const rec = store.create({ positions: new Float32Array(hm.vertProperties), indices: new Uint32Array(hm.triVerts) }, 'testa con solco (piatto)');
+  const q = queryOf(rec);
+  const s = circleAt([0, -20, 0], 4.0, q, [0, -1, 0])!;
+  const r = await cut(rec, densifyPath(shapePath(s, q)!, true, q), true);
+  assert(r.ok, r.ok ? '' : r.message);
+  assert(r.data.analyses.every(solid), 'parti non valide');
+  assert(!!r.data.report.flatCap?.applied, 'fondo piatto non applicato: ' + r.data.report.warnings.join(' '));
+  const share = flatShare(r.data.cutFace);
+  assert(share > 0.5, `solo ${(share * 100).toFixed(0)}% piana`);
+  return `fondo a ${r.data.report.flatCap!.offset!.toFixed(2)} mm, ${(share * 100).toFixed(0)}% dell'area piana`;
+});
+
+await T.step('1.7.0 – fondo piatto su un anello attorno a un arto: ripiego sulla membrana con avviso', async () => {
+  const t1 = TEST_CASES.find((t) => t.id === 'T1-spalla')!;
+  const r = await cut(std, densifyPath(t1.buildControlPoints(qStd), true, qStd), true);
+  assert(r.ok, r.ok ? '' : r.message);
+  assert(r.data.analyses.every(solid), 'parti non valide');
+  const applied = !!r.data.report.flatCap?.applied;
+  const warn = r.data.report.warnings.find((w) => /Fondo piatto/.test(w));
+  assert(applied || !!warn, 'né applicato né avviso');
+  return applied ? `applicato (fondo a ${r.data.report.flatCap!.offset!.toFixed(2)} mm)` : warn!;
+});
+
+await T.step('1.7.0 – 30 cerchi casuali: il fondo piatto non fa mai fallire un taglio che riesce con la membrana', async () => {
+  let seed = 99;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  let tried = 0, memOk = 0, flatOk = 0, flatApplied = 0;
+  for (let i = 0; i < 60 && tried < 30; i++) {
+    const th = rnd() * 2 * Math.PI, z = 10 + rnd() * 100;
+    const from: Vec3 = [Math.cos(th) * 200, Math.sin(th) * 200, z];
+    const hit = qStd.raycast(from, [-Math.cos(th), -Math.sin(th), 0]);
+    if (!hit) continue;
+    const sh = circleAt(hit.position, 1.5 + rnd() * 4, qStd, [Math.cos(th), Math.sin(th), 0]);
+    const ctrl = sh && shapePath(sh, qStd);
+    if (!ctrl) continue;
+    tried++;
+    const path = densifyPath(ctrl, true, qStd);
+    const m = await cut(std, path, false);
+    const f = await cut(std, path, true);
+    if (m.ok) memOk++;
+    if (f.ok) {
+      flatOk++;
+      assert(f.data.analyses.every(solid), `cerchio ${i}: fondo piatto accettato ma non valido`);
+      const vol = f.out.geometries.reduce((a, g) => a + g.stats.volume, 0);
+      assert(Math.abs(vol - V0) / V0 < 1e-5, `cerchio ${i}: volume`);
+      if (f.data.report.flatCap?.applied) flatApplied++;
+    } else assert(f.message.length > 30, `cerchio ${i}: errore non gestito`);
+    assert(!m.ok || f.ok, `cerchio ${i}: riesce con la membrana ma non con il fondo piatto: ${f.ok ? '' : f.message}`);
+  }
+  assert(tried >= 20 && flatApplied >= tried / 2, `provati ${tried}, fondo piatto applicato ${flatApplied}`);
+  return `${tried} cerchi: membrana ${memOk} validi, fondo piatto ${flatOk} validi (${flatApplied} con fondo piatto, ${flatOk - flatApplied} ripiego)`;
 });
 
 await T.step('spalla (T1) tramite l\'operazione dell\'applicazione: 2 solidi validi + superficie di taglio', async () => {

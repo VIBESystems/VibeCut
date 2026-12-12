@@ -48,6 +48,8 @@ export interface CutReport {
   cap: CapResult['stats'] & { maxDeviationFromPlane: number };
   /** centroidi dei triangoli interni del cap testati contro il solido originale */
   capContainment?: ContainmentReport;
+  /** fondo piatto richiesto (`CutOptions.flatCap`) e ottenuto */
+  flatCap?: { requested: boolean; applied: boolean; offset?: number };
   extraShells: number;
   volumeConservation: { original: number; sum: number; relativeError: number } | null;
   timingsMs: Record<string, number>;
@@ -66,6 +68,12 @@ export interface CutOptions {
   checkSelfIntersections?: boolean;
   /** verifica che la superficie di taglio sia interna al modello originale (default: true) */
   checkCapContainment?: boolean;
+  /**
+   * Fondo piatto (1.7.0, docs/GEOMETRY-ENGINE.md): la superficie di taglio è un tappo con una
+   * faccia piana (per appoggiare un perno) invece della membrana che segue il contorno. Se nessun
+   * piano resta dentro il solido si torna ai candidati normali, con un avviso.
+   */
+  flatCap?: boolean;
   onProgress?: (stage: string) => void;
 }
 
@@ -181,7 +189,7 @@ export function cutMeshAlongPath(input: IndexedMesh, path: SurfacePoint[], opts:
   }
   // la normale media della superficie lungo un anello attorno a un arto tende a
   // annullarsi; se è significativa indica la direzione "fuori" dalla zona racchiusa
-  const candidates: { label: string; normal?: Vec3; sag?: { direction: Vec3; depth: number } }[] = [{ label: 'Newell/PCA' }];
+  const candidates: { label: string; normal?: Vec3; sag?: { direction: Vec3; depth: number }; flat?: { direction: Vec3; offset: number } }[] = [{ label: 'Newell/PCA' }];
   if (Math.hypot(...surfN) > 1e-6 * loop.length) candidates.push({ label: 'normale della superficie', normal: surfN });
   candidates.push({ label: 'PCA', normal: pcaNormal(loopPos) });
   {
@@ -208,8 +216,36 @@ export function cutMeshAlongPath(input: IndexedMesh, path: SurfacePoint[], opts:
     const inward: Vec3 = [-surfN[0], -surfN[1], -surfN[2]];
     for (const k of [0.1, 0.2, 0.35, 0.5, 0.75, 1]) candidates.push({ label: `membrana affondata di ${(k * rEq).toFixed(2)} mm`, sag: { direction: inward, depth: k * rEq } });
   }
+  // Fondo piatto (richiesto dall'utente): provato PRIMA dei candidati normali, con il piano
+  // sempre più in profondità oltre il punto più interno del contorno. I candidati normali
+  // restano come ripiego (stesso risultato di prima se nessun piano è valido).
+  const flatRequested = !!opts.flatCap;
+  if (flatRequested) {
+    // coerenza delle normali lungo il contorno: ~1 per una zona "a disco" (occhio, bocca),
+    // bassa per un anello attorno a un arto, dove un tappo piatto non ha senso
+    let nSum = 0;
+    for (const v of loop) nSum += Math.hypot(...dm.vertexNormal(v));
+    const coherence = Math.hypot(...surfN) / Math.max(nSum, 1e-12);
+    if (coherence > 0.5) {
+      let perimL = 0;
+      for (let i = 0; i < loopPos.length; i++) {
+        const a = loopPos[i], b = loopPos[(i + 1) % loopPos.length];
+        perimL += Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+      }
+      const rEq = perimL / (2 * Math.PI);
+      const inward: Vec3 = [-surfN[0], -surfN[1], -surfN[2]];
+      const flats: typeof candidates = [];
+      for (const k of [0.04, 0.1, 0.2, 0.35, 0.5, 0.75, 1]) {
+        const offset = Math.max(k * rEq, 0.25 * targetEdge);
+        flats.push({ label: `fondo piatto a ${offset.toFixed(2)} mm`, flat: { direction: inward, offset } });
+        flats.push({ label: `fondo piatto a ${offset.toFixed(2)} mm (normale della superficie)`, normal: surfN, flat: { direction: inward, offset } });
+      }
+      candidates.unshift(...flats);
+    } else warnings.push('Fondo piatto non applicabile: il percorso gira attorno a un arto o a una parte sporgente (serve un contorno "a disco", es. occhio o bocca). Usata la superficie di taglio normale.');
+  }
   const tester = opts.checkCapContainment !== false && inputTopo.closed ? createInsideTester(input) : null;
   let cap: ReturnType<typeof buildCap> | null = null;
+  let capCand: (typeof candidates)[number] | null = null;
   let capContainment: ContainmentReport | undefined;
   let firstError: unknown = null;
   const capAttempts: string[] = [];
@@ -221,6 +257,7 @@ export function cutMeshAlongPath(input: IndexedMesh, path: SurfacePoint[], opts:
           targetEdge,
           normal: cand.normal,
           sag: cand.sag,
+          flat: cand.flat,
           // corde tra vertici non consecutivi del contorno già collegati sulla superficie
           forbiddenChord: (i, j) => Math.abs(i - j) !== 1 && Math.abs(i - j) !== loop.length - 1 && dm.hasEdge(loop[i], loop[j]),
         });
@@ -232,6 +269,7 @@ export function cutMeshAlongPath(input: IndexedMesh, path: SurfacePoint[], opts:
       if (!tester) {
         if (cand.sag) break; // senza verifica di contenimento non serve affondare
         cap = c;
+        capCand = cand;
         capAttempts.push(`${cand.label}: scelto (contenimento non verificabile)`);
         break;
       }
@@ -241,10 +279,19 @@ export function cutMeshAlongPath(input: IndexedMesh, path: SurfacePoint[], opts:
       const samplesOutside: Vec3[] = [];
       let tested = 0;
       for (const tr of c.triangles) {
-        // esclusi i triangoli che toccano il contorno (giacciono sulla superficie: caso limite)
-        if (tr[0] < c.boundaryCount || tr[1] < c.boundaryCount || tr[2] < c.boundaryCount) continue;
-        const a = c.positions[tr[0]], b = c.positions[tr[1]], d = c.positions[tr[2]];
-        const p: Vec3 = [(a[0] + b[0] + d[0]) / 3, (a[1] + b[1] + d[1]) / 3, (a[2] + b[2] + d[2]) / 3];
+        const nb = (tr[0] < c.boundaryCount ? 1 : 0) + (tr[1] < c.boundaryCount ? 1 : 0) + (tr[2] < c.boundaryCount ? 1 : 0);
+        let p: Vec3;
+        if (nb === 0) {
+          const a = c.positions[tr[0]], b = c.positions[tr[1]], d = c.positions[tr[2]];
+          p = [(a[0] + b[0] + d[0]) / 3, (a[1] + b[1] + d[1]) / 3, (a[2] + b[2] + d[2]) / 3];
+        } else if (cand.flat && nb < 3) {
+          // fondo piatto: la parete (triangoli tra contorno e piano) può uscire dal solido;
+          // si prova un punto a 3/4 della parete verso il piano
+          const inner = tr.filter((k) => k >= c.boundaryCount), outer = tr.filter((k) => k < c.boundaryCount);
+          const avg = (ks: number[]) => ks.reduce((s2, k) => [s2[0] + c.positions[k][0] / ks.length, s2[1] + c.positions[k][1] / ks.length, s2[2] + c.positions[k][2] / ks.length] as Vec3, [0, 0, 0] as Vec3);
+          const pi = avg(inner), po = avg(outer);
+          p = [po[0] + 0.75 * (pi[0] - po[0]), po[1] + 0.75 * (pi[1] - po[1]), po[2] + 0.75 * (pi[2] - po[2])];
+        } else continue; // triangoli sul contorno (giacciono sulla superficie: caso limite)
         const votes = tester.votes(p);
         tested++;
         if (votes === 3) inside++;
@@ -256,12 +303,15 @@ export function cutMeshAlongPath(input: IndexedMesh, path: SurfacePoint[], opts:
       const rep: ContainmentReport = { tested, inside, outside, ambiguous, samplesOutside, ms: performance.now() - t0c };
       const ok = outside === 0 && ambiguous === 0;
       capAttempts.push(`${cand.label}: ${ok ? 'interno al solido' : `${outside + ambiguous}/${tested} punti fuori o ambigui`}`);
-      if (!cap) {
+      // ripiego se nessun candidato è valido: il primo candidato NON piatto (comportamento validato)
+      if (!cap || (capCand?.flat && !cand.flat)) {
         cap = c;
+        capCand = cand;
         capContainment = rep;
       }
       if (ok) {
         cap = c;
+        capCand = cand;
         capContainment = rep;
         break;
       }
@@ -270,7 +320,12 @@ export function cutMeshAlongPath(input: IndexedMesh, path: SurfacePoint[], opts:
     tester?.dispose();
   }
   if (!cap) throw firstError ?? new CutError('CAP_FAILED', 'Impossibile generare la superficie di taglio.');
-  if (capAttempts.length > 1) warnings.push(`Superficie di taglio: ${capAttempts.join('; ')}.`);
+  const flatApplied = !!capCand?.flat;
+  if (flatRequested && !flatApplied && candidates.some((c) => c.flat))
+    warnings.push('Fondo piatto non possibile: nessun piano resta dentro il modello in quella zona. Usata la superficie di taglio normale.');
+  // con il fondo piatto riuscito i tentativi più superficiali scartati non sono un problema
+  if (capAttempts.length > 1 && !(flatApplied && capAttempts.length <= candidates.filter((c) => c.flat).length))
+    warnings.push(`Superficie di taglio: ${capAttempts.join('; ')}.`);
   // deviazione del contorno dal piano medio: misura di "non planarità" del taglio
   let maxDev = 0;
   {
@@ -433,6 +488,7 @@ export function cutMeshAlongPath(input: IndexedMesh, path: SurfacePoint[], opts:
         controlVerticesInserted: embed.insertedControlVertices,
       },
       cap: { ...cap.stats, maxDeviationFromPlane: maxDev },
+      flatCap: flatRequested ? { requested: true, applied: flatApplied, offset: capCand?.flat?.offset } : undefined,
       capContainment: capContainment && { ...capContainment, samplesOutside: capContainment.samplesOutside.slice(0, 10) },
       extraShells,
       volumeConservation,

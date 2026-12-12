@@ -50,6 +50,14 @@ export interface CapOptions {
    * rilievo). Il contorno non cambia. Assente/0 = membrana armonica (comportamento validato).
    */
   sag?: { direction: Vec3; depth: number };
+  /**
+   * Fondo piatto (1.7.0): tutti i vertici interni stanno su un unico piano perpendicolare alla
+   * normale di proiezione, `offset` mm oltre il punto del contorno più interno lungo `direction`.
+   * Il cap diventa un "tappo": una parete stretta (larga circa un lato) dal contorno fino al piano
+   * e una faccia piana su cui appoggiare un perno. Resta un grafico d'altezza sul piano di
+   * proiezione → nessuna auto-intersezione. Ha la precedenza su `sag`.
+   */
+  flat?: { direction: Vec3; offset: number };
 }
 
 export function buildCap(loop: Vec3[], opts: CapOptions = {}): CapResult {
@@ -222,8 +230,17 @@ export function buildCap(loop: Vec3[], opts: CapOptions = {}): CapResult {
     }
   }
 
+  // fondo piatto: piano oltre il punto più interno del contorno
+  if (opts.flat && nv > n) {
+    const sign = dot(normal, opts.flat.direction) >= 0 ? 1 : -1;
+    let zb = -Infinity;
+    for (let i = 0; i < n; i++) zb = Math.max(zb, sign * height[i]);
+    const z0 = sign * (zb + Math.max(0, opts.flat.offset));
+    for (let i = n; i < nv; i++) height[i] = z0;
+  }
+
   // membrana affondata: profilo di Poisson normalizzato, sommato all'altezza armonica
-  if (opts.sag && opts.sag.depth > 0 && nv > n) {
+  if (!opts.flat && opts.sag && opts.sag.depth > 0 && nv > n) {
     const phi = new Float64Array(nv);
     for (let it = 0; it < 20000; it++) {
       let maxDelta = 0;

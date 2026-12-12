@@ -164,8 +164,12 @@ taglio che non deve essere piana.
    **Riapri**, **Leviga** (addolcisce gli zig-zag), **Ricampiona** (punti equidistanti).
    **raggi X** mostra il percorso anche dietro il modello.
 5. **Salva percorso** per riusarlo (anche dopo aver riaperto il progetto): *Percorsi salvati* → Modifica / Elimina.
-6. Con il percorso chiuso: lascia attiva **verifica auto-intersezioni (consigliata)** ed **Esegui taglio**.
-   Risultato: 2 solidi chiusi e indipendenti; la parte staccata viene selezionata.
+6. Con il percorso chiuso: lascia attive **fondo piatto (per incastri)** e **verifica auto-intersezioni
+   (consigliata)** ed **Esegui taglio**. Risultato: 2 solidi chiusi e indipendenti; la parte staccata viene
+   selezionata. Con *fondo piatto* la parte staccata (occhio, bocca, naso…) ha il **retro piano**, come un
+   tappo: un bordo dritto che scende dal contorno e una faccia piatta dove appoggiare perno o prolungamento.
+   Senza, la faccia di taglio segue la curvatura del contorno. Se in quella zona un fondo piatto non è
+   possibile (es. anello attorno a un braccio), il taglio usa la superficie normale e lo segnala.
 
 **Consigli**: il percorso deve girare completamente attorno alla zona da staccare e non incrociarsi;
 attorno a un foro o a una maniglia (es. un anello) un solo percorso non separa il modello. Percorsi molto
