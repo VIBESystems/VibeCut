@@ -15,6 +15,8 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+## [1.9.0] – 2026-12-13
+
 ### Aggiunto
 - Taglio lungo la superficie: **taglio a stampo** (nuovo metodo predefinito). Il contorno viene estruso come una formina per biscotti lungo la direzione da cui guardi e il pezzo viene staccato con operazioni booleane: bordo dritto e fondo piatto per costruzione, anche su modelli bitorzoluti o con contorni disegnati a mano. Si regolano **profondità**, **svasatura**, **smusso del fondo** e **gioco**; l'anteprima arancione mostra lo stampo prima del taglio. Con una **linea aperta** il modello viene diviso in due lati lungo la linea. Il metodo precedente resta disponibile come *Incisione*.
 - Taglio a stampo: **più contorni in un solo taglio** (*Aggiungi un altro contorno*: es. i due occhi e la bocca, un solo passo nella cronologia) e **bozza** (*Costruisci bozza*: vedi i pezzi colorati e sfilati dalla sede, poi *Approva* o *Torna a modificare*).
