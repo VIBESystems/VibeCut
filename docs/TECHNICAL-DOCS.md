@@ -4,7 +4,8 @@
 
 | Data | Versione | Modifica |
 |---|---|---|
-| 2026-12-12 | 1.8.0 (non rilasciata) | Contorno liscio: `smoothContour` / `CONTOUR_LEVELS` in `src/path/pathShapes.ts` (Fourier sulla curva nel piano + proiezione lungo la normale), `densifyPath(..., along)`; `SurfacePathEditor.projDir` (anche nella cronologia locale), `smoothContour()`, `autoSmooth` alla chiusura; pulsante, intensità e opzione nello strumento; `GEOMETRY-ENGINE.md` §4; manuale cap. 7. |
+| 2026-12-13 | 1.9.0 (non rilasciata) | Taglio a stampo: nuovo modulo `src/engine/moldCut.ts` (prisma/loft del contorno lungo la direzione di vista, booleane Manifold, linea aperta) e operazione `moldCut` (`src/model/moldCutOps.ts`, `more` = altri contorni chiusi in sequenza, `cutFaces`/`pieceCount`), `ModelService.moldCut(..., more)`, bozza con `previewOperation` (overlay `moldDraft`, coda `moldQueue`); incastri: `duplicate()` e spostamento con clic (`moveIdx`); `snapToRim`, `rotateShape`, `autoPointCount` in `pathShapes.ts`; `SurfacePathEditor.snapToRim/rotateShape/setShapeCount/contourNormal`; `ModelService.setPrintHeight/explode/collapse` (`meta.explodeOffset`); riparazione `simplify` (dipendenza **meshoptimizer** 1.3.0, MIT); incastri `shape: 'dkey'` (`DKEY_CUT`); `GEOMETRY-ENGINE.md` (1.9.0); manuale cap. 4, 5, 7, 8; test `test:moldcut`. |
+| 2026-12-12 | 1.8.0 | Contorno liscio: `smoothContour` / `CONTOUR_LEVELS` in `src/path/pathShapes.ts` (Fourier sulla curva nel piano + proiezione lungo la normale), `densifyPath(..., along)`; `SurfacePathEditor.projDir` (anche nella cronologia locale), `smoothContour()`, `autoSmooth` alla chiusura; pulsante, intensità e opzione nello strumento; `GEOMETRY-ENGINE.md` §4; manuale cap. 7. |
 | 2026-12-12 | 1.7.0 | Taglio lungo la superficie: fondo piatto (`capSurface` opzione `flat`, `CutOptions.flatCap`, `report.flatCap`, richiesta `surfaceCut.flatBottom`, nuovo tentativo con la membrana se le verifiche falliscono), documentato in `GEOMETRY-ENGINE.md` (1.7.0); casella nello strumento; manuale cap. 7. |
 | 2026-12-12 | 1.6.1 | Incastri: etichette A/B (`partLabel` in `connectorTool.tsx`) fuori dalla bounding box della parte, dal lato opposto al partner, con linea guida; distanza in pixel e ancoraggio dello sprite (`center`) aggiornati in `onBeforeRender` della linea; manuale cap. 8. |
 | 2026-12-11 | 1.6.0 | Incastri: `shape: 'extension'` (`ConnectorParams.profile` / `profileZ` / `inset`, `extensionSolid` = estrusione Manifold `CrossSection` con `offset` per rientro e gioco, perno ∩ modello originale; `extensionProfile()` ricava contorni e quote dalla faccia di taglio), anteprima `extensionGeometry`; coppia collegata riconosciuta senza controllo "sulla superficie" (`sharedFaces`); `pathShapes.moveShape` / `planarDistance` e maniglie centro/bordo in `SurfacePathEditor`; manuale cap. 7, 8 e 13. |
@@ -190,7 +191,10 @@ perché una sequenza di aggiornamenti riavvia il servizio più volte in pochi se
 
 ## Changelog dell'applicazione
 
-### 1.8.0 – non rilasciata
+### 1.9.0 – non rilasciata
+- Aggiunto: taglio a stampo (contorno chiuso o linea aperta, profondità, svasatura, smusso, gioco, anteprima, più contorni in un passo, bozza con Approva), duplica/sposta incastri, Adatta al bordo, rotazione e numero di punti delle forme, altezza di stampa, vista esplosa generale, semplificazione (meshoptimizer), perno a D.
+
+### 1.8.0 – 2026-12-12
 - Aggiunto: contorno liscio per i percorsi disegnati a mano (non più seghettati sulle superfici bitorzolute).
 - Modificato: cerchio ed ellisse proiettati visti di fronte anche tra un punto e l'altro.
 

@@ -15,6 +15,15 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+### Aggiunto
+- Taglio lungo la superficie: **taglio a stampo** (nuovo metodo predefinito). Il contorno viene estruso come una formina per biscotti lungo la direzione da cui guardi e il pezzo viene staccato con operazioni booleane: bordo dritto e fondo piatto per costruzione, anche su modelli bitorzoluti o con contorni disegnati a mano. Si regolano **profondità**, **svasatura**, **smusso del fondo** e **gioco**; l'anteprima arancione mostra lo stampo prima del taglio. Con una **linea aperta** il modello viene diviso in due lati lungo la linea. Il metodo precedente resta disponibile come *Incisione*.
+- Taglio a stampo: **più contorni in un solo taglio** (*Aggiungi un altro contorno*: es. i due occhi e la bocca, un solo passo nella cronologia) e **bozza** (*Costruisci bozza*: vedi i pezzi colorati e sfilati dalla sede, poi *Approva* o *Torna a modificare*).
+- **Adatta al bordo**: il cerchio (o un contorno) si aggancia da solo al solco o all'attaccatura attorno a un occhio, un naso, un bottone; poi puoi ritoccare a mano i punti.
+- Forme del percorso: **Ruota** (±15°) e numero di **Punti** del cerchio/ellisse.
+- Trasforma: **Altezza di stampa** in mm (scala uniforme dell'insieme selezionato, posato sul piano) e **Vista esplosa** con *Esplodi* / *Ricomponi*.
+- Analisi e riparazione: **Semplificazione** (meno triangoli mantenendo la forma, es. da milioni a 300 mila per la FDM), con verifica del solido.
+- Incastri: **perno a D** (cilindro con un lato piatto, non ruota nella sede); **Duplica** e **Sposta** (con un clic sulla faccia) per ogni incastro.
+
 ## [1.8.0] – 2026-12-12
 
 ### Aggiunto

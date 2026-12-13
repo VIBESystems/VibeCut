@@ -190,6 +190,16 @@ await T.step('cilindro senza smussi: volume della sede = π(r+tol)²·(h+tolP) (
 await T.step('cono', () => shapeCase('cono', { ...base, shape: 'cone', diameter: 4, tipDiameter: 2.4, chamfer: 0.2 }));
 await T.step('rettangolare ruotato di 30°', () => shapeCase('rettangolo', { ...base, shape: 'rect', width: 5, depth: 3, rotation: 30, chamfer: 0.3 }));
 await T.step('poligonale (esagono) — perno personalizzato', () => shapeCase('esagono', { ...base, shape: 'polygon', sides: 6, diameter: 4, chamfer: 0.2 }));
+await T.step('1.9.0 – perno a D (non ruota): sede = segmento circolare + gioco (±3%), anche rastremato e separato', async () => {
+  // senza smusso: sezione = cerchio di raggio R=r+tol tagliato dal piatto a x = R − r/2 (r nominale)
+  const R = 2 + 0.15, cut = 0.5 * 2;
+  const seg = R * R * Math.acos((R - cut) / R) - (R - cut) * Math.sqrt(2 * R * cut - cut * cut);
+  const exp = (Math.PI * R * R - seg) * (4 + 0.3);
+  const out = [await shapeCase('perno a D', { ...base, shape: 'dkey', diameter: 4, chamfer: 0, rotation: 30 }, exp)];
+  out.push(await shapeCase('perno a D rastremato', { ...base, shape: 'dkey', diameter: 4, chamfer: 0.2, taper: 20 }));
+  out.push(await shapeCase('perno a D separato', { ...base, shape: 'dkey', mode: 'dowel', diameter: 4, chamfer: 0.2 }));
+  return out.join(' · ');
+});
 
 // rastremazione: sezione piena fino a metà altezza, poi restringimento lineare fino all'80% in punta;
 // la sede segue lo stesso profilo + gioco (oltre la punta resta la sezione della punta)

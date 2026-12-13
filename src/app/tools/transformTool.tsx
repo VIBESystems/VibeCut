@@ -31,6 +31,20 @@ function TransformPanel({ ctx }: { ctx: ToolContext }) {
   }, [ctx, sel?.id, m]);
 
   const t = live ?? sel?.transform;
+  const busy = useScene((s) => s.operations.length > 0);
+  const viewRev = useScene((s) => s.viewRev);
+  const [targetH, setTargetH] = useState(100);
+  const [explodeDist, setExplodeDist] = useState(20);
+  // altezza attuale dell'insieme selezionato (bounding box mondo esatta, lungo Z)
+  const curH = (() => {
+    void viewRev;
+    let lo = Infinity, hi = -Infinity;
+    for (const id of selection) {
+      const b = ctx.viewer.worldBounds(id);
+      if (b) (lo = Math.min(lo, b.min.z)), (hi = Math.max(hi, b.max.z));
+    }
+    return hi > lo ? hi - lo : 0;
+  })();
   const setField = (key: keyof Transform, axis: number, value: number) => {
     if (!sel) return;
     const v = [...sel.transform[key]] as Vec3;
@@ -111,6 +125,38 @@ function TransformPanel({ ctx }: { ctx: ToolContext }) {
           </div>
         )
       )}
+      <h3>Altezza di stampa</h3>
+      <p className="hint">Scala tutto il modello selezionato (in proporzione) perché sia alto quanto vuoi stamparlo. Fallo <b>prima</b> di tagliare: tolleranze e misure dei tagli restano in mm veri.</p>
+      <div className="xform-grid two">
+        <span>Altezza attuale</span>
+        <span className="info-line">{curH > 0 ? `${curH.toLocaleString('it-IT', { maximumFractionDigits: 2 })} mm` : '—'}</span>
+        <span>Nuova altezza (mm)</span>
+        <NumberField value={targetH} step={1} min={0.1} decimals={2} onCommit={(v) => setTargetH(v)} />
+      </div>
+      <div className="btn-row">
+        <button
+          className="btn primary"
+          disabled={!ids.length || !(targetH > 0) || busy}
+          onClick={() => void ctx.models.setPrintHeight(ids, targetH)}
+          title="Scala la geometria in modo uniforme, appoggia il modello sul piano e lo inquadra"
+        >
+          Imposta altezza
+        </button>
+      </div>
+      <h3>Vista esplosa</h3>
+      <p className="hint">Allontana le parti selezionate (almeno due) per controllare tagli e incastri; <b>Ricomponi</b> le rimette al loro posto.</p>
+      <div className="xform-grid two">
+        <span>Distanza (mm)</span>
+        <NumberField value={explodeDist} step={5} min={1} decimals={1} onCommit={setExplodeDist} />
+      </div>
+      <div className="btn-row">
+        <button disabled={ids.length < 2} onClick={() => ctx.models.explode(ids, explodeDist)}>
+          Esplodi
+        </button>
+        <button disabled={!ids.some((id) => components.find((c) => c.id === id)?.meta?.explodeOffset)} onClick={() => ctx.models.collapse(ids)}>
+          Ricomponi
+        </button>
+      </div>
       <h3>Normalizzazione</h3>
       <div className="btn-row">
         <button disabled={!ids.length} onClick={() => ctx.models.dropToPlate(ids)} title="Porta il punto più basso a Z = 0">

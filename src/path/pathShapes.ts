@@ -19,6 +19,8 @@ export interface PathShape {
   /** semiassi lungo u e v (mm); uguali per il cerchio */
   ra: number;
   rb: number;
+  /** numero di punti del contorno (assente = automatico, in base al perimetro) */
+  count?: number;
 }
 
 const add = (a: Vec3, b: Vec3, k = 1): Vec3 => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
@@ -125,7 +127,7 @@ function planePoints(s: PathShape, count: number): Vec3[] {
  * Percorso chiuso della forma proiettato sulla superficie. I punti che non trovano la
  * superficie vengono scartati; se se ne perdono troppi la forma esce dal modello (null).
  */
-export function shapePath(s: PathShape, q: SurfaceQuery, count = pointCount(s, q)): SurfacePoint[] | null {
+export function shapePath(s: PathShape, q: SurfaceQuery, count = s.count ?? pointCount(s, q)): SurfacePoint[] | null {
   const reach = Math.max(s.ra, s.rb) * 1.5 + q.meanEdgeLength * 10;
   const out: SurfacePoint[] = [];
   for (const p of planePoints(s, count)) {
@@ -329,4 +331,117 @@ function isSimple2D(p: [number, number][]): boolean {
     }
   }
   return true;
+}
+
+/** Forma ruotata di `deg` gradi attorno alla propria normale. */
+export function rotateShape(s: PathShape, deg: number): PathShape {
+  const a = (deg * Math.PI) / 180, c = Math.cos(a), k = Math.sin(a);
+  const u: Vec3 = [s.u[0] * c + s.v[0] * k, s.u[1] * c + s.v[1] * k, s.u[2] * c + s.v[2] * k];
+  return { ...s, u, v: cross(s.normal, u) };
+}
+
+/** Numero di punti che la forma userebbe in automatico. */
+export function autoPointCount(s: PathShape, q: SurfaceQuery): number {
+  return pointCount({ ...s, count: undefined }, q);
+}
+
+/**
+ * Adatta al bordo (1.9.0): ogni punto di un contorno chiuso visto lungo `n` (verso
+ * l'osservatore) viene spostato lungo il proprio raggio, tra 0,6 e 1,5 volte la distanza dal
+ * centro, sul FONDO DEL SOLCO più marcato (minimo dell'altezza lungo n, tolta la pendenza generale,
+ * con la maggiore profondità rispetto ai due lati) oppure, senza solco, sull'attaccatura più concava
+ * (massimo della derivata seconda): il bordo di un occhio in rilievo, l'attaccatura di un naso…
+ * Dove non c'è un solco evidente il punto resta dov'è. I raggi trovati vengono filtrati con una
+ * mediana (5 punti) per non seguire i bozzetti isolati. null se il contorno non è utilizzabile.
+ */
+export function snapToRim(points: Vec3[], n: Vec3, q: SurfaceQuery): { points: SurfacePoint[]; moved: number } | null {
+  const N = points.length;
+  if (N < 5) return null;
+  const nn = norm(n);
+  const c: Vec3 = [0, 0, 0];
+  for (const p of points) for (let k = 0; k < 3; k++) c[k] += p[k] / N;
+  const flat = (p: Vec3): Vec3 => {
+    const d = sub(p, c);
+    const h = dot(d, nn);
+    return [d[0] - nn[0] * h, d[1] - nn[1] * h, d[2] - nn[2] * h];
+  };
+  let spread = 0, rMean = 0;
+  for (const p of points) {
+    spread = Math.max(spread, Math.abs(dot(sub(p, c), nn)));
+    rMean += Math.hypot(...flat(p)) / N;
+  }
+  if (!(rMean > 0)) return null;
+  const reach = spread + rMean * 3 + q.meanEdgeLength * 20;
+  /** altezza (lungo n) della superficie visibile sopra il punto del piano x */
+  const heightAt = (x: Vec3): { h: number; hit: SurfacePoint } | null => {
+    const from = add(x, nn, reach);
+    const hit = q.raycast(from, [-nn[0], -nn[1], -nn[2]], 2 * reach);
+    if (!hit || dot(hit.normal, nn) <= 0) return null;
+    return { h: dot(sub(hit.position, c), nn), hit: { position: hit.position, faceIndex: hit.faceIndex } };
+  };
+  const S = 48;
+  const radii: number[] = [];
+  const dirs: Vec3[] = [];
+  let moved = 0;
+  for (const p of points) {
+    const f = flat(p);
+    const rho = Math.hypot(...f);
+    const rHat = rho > 1e-9 ? norm(f) : ([0, 0, 0] as Vec3);
+    dirs.push(rHat);
+    if (rho < 1e-9) {
+      radii.push(rho);
+      continue;
+    }
+    const t0 = 0.6 * rho, t1 = 1.5 * rho, dt = (t1 - t0) / (S - 1);
+    const hs: number[] = [];
+    for (let i = 0; i < S; i++) {
+      const r = heightAt(add(c, rHat, t0 + i * dt));
+      hs.push(r ? r.h : NaN);
+    }
+    // media mobile a 3 per non seguire i singoli triangoli
+    const sm = hs.map((h, i) => (i === 0 || i === S - 1 ? h : (hs[i - 1] + h + hs[i + 1]) / 3));
+    // 1) fondo di una valle: minimo dell'altezza tolta la pendenza generale (retta dei minimi
+    //    quadrati), scelto per "profondità" rispetto ai massimi ai due lati
+    let sx = 0, sy = 0, sxx = 0, sxy = 0, cnt = 0;
+    sm.forEach((h, i) => {
+      if (!Number.isFinite(h)) return;
+      sx += i; sy += h; sxx += i * i; sxy += i * h; cnt++;
+    });
+    const den = cnt * sxx - sx * sx;
+    const slope = den ? (cnt * sxy - sx * sy) / den : 0, icpt = cnt ? (sy - slope * sx) / cnt : 0;
+    const res = sm.map((h, i) => h - (icpt + slope * i));
+    let best = -1, bestProm = Math.max(0.03 * rho, q.meanEdgeLength * 0.5);
+    for (let i = 2; i < S - 2; i++) {
+      if (!Number.isFinite(res[i]) || res[i] > res[i - 1] || res[i] > res[i + 1]) continue;
+      let lm = -Infinity, rm = -Infinity;
+      for (let j = 0; j < i; j++) if (Number.isFinite(res[j])) lm = Math.max(lm, res[j]);
+      for (let j = i + 1; j < S; j++) if (Number.isFinite(res[j])) rm = Math.max(rm, res[j]);
+      const prom = Math.min(lm, rm) - res[i];
+      if (prom > bestProm) (bestProm = prom), (best = i);
+    }
+    // 2) senza valle: attaccatura concava (massimo della derivata seconda)
+    if (best < 0) {
+      let bestK = 0.25 / rho;
+      for (let i = 2; i < S - 2; i++) {
+        const k = (sm[i - 1] - 2 * sm[i] + sm[i + 1]) / (dt * dt);
+        if (Number.isFinite(k) && k > bestK) (bestK = k), (best = i);
+      }
+    }
+    if (best >= 0) {
+      radii.push(t0 + best * dt);
+      moved++;
+    } else radii.push(rho);
+  }
+  // mediana circolare a 5
+  const med = radii.map((_, i) => {
+    const w = [-2, -1, 0, 1, 2].map((o) => radii[(i + o + N) % N]).sort((a, b) => a - b);
+    return w[2];
+  });
+  const out: SurfacePoint[] = [];
+  for (let i = 0; i < N; i++) {
+    const r = heightAt(add(c, dirs[i], med[i]));
+    if (!r) return null;
+    out.push(r.hit);
+  }
+  return { points: out, moved };
 }

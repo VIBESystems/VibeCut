@@ -14,7 +14,7 @@ import {
 } from 'three';
 import type { SurfacePoint, Vec3 } from '../../engine/types';
 import { densifyPath, resamplePath, smoothPath } from '../../path/pathOps';
-import { circleAt, CONTOUR_LEVELS, fitShape, moveShape, planarDistance, projectAlong, shapePath, smoothContour, type ContourLevel, type PathShape } from '../../path/pathShapes';
+import { autoPointCount, circleAt, CONTOUR_LEVELS, fitShape, moveShape, planarDistance, projectAlong, rotateShape, shapePath, smoothContour, snapToRim, type ContourLevel, type PathShape } from '../../path/pathShapes';
 import { createSurfaceQuery, type SurfaceQuery } from '../../path/surfaceQuery';
 import type { SceneViewer } from '../../viewer/SceneViewer';
 
@@ -253,13 +253,52 @@ export class SurfacePathEditor {
     const c = pts.reduce((a, p) => [a[0] + p[0] / pts.length, a[1] + p[1] / pts.length, a[2] + p[2] / pts.length] as Vec3, [0, 0, 0] as Vec3);
     return this.applyShape(fitShape(pts, kind, this.viewDir(c)));
   }
+  /** Ruota la forma corrente (cerchio/ellisse) attorno alla sua normale. */
+  rotateShape(deg: number): boolean {
+    if (!this.shape) return false;
+    return this.applyShape(rotateShape(this.shape, deg));
+  }
+  /** Numero di punti della forma corrente (null = automatico). */
+  setShapeCount(count: number | null): boolean {
+    if (!this.shape) return false;
+    const n = count === null ? undefined : Math.max(6, Math.min(400, Math.round(count)));
+    return this.applyShape({ ...this.shape, count: n });
+  }
+  shapePointCount(): number {
+    return this.shape && this.query ? this.shape.count ?? autoPointCount(this.shape, this.query) : this.points.length;
+  }
+  /** Direzione "verso l'osservatore" del contorno chiuso: quella di proiezione o del piano medio. */
+  contourNormal(): Vec3 | null {
+    if (this.projDir) return this.projDir;
+    if (!this.closed || this.points.length < 5) return null;
+    const pts = this.dense.map((p) => p.position);
+    const c = pts.reduce((a, p) => [a[0] + p[0] / pts.length, a[1] + p[1] / pts.length, a[2] + p[2] / pts.length] as Vec3, [0, 0, 0] as Vec3);
+    return fitShape(pts, 'circle', this.viewDir(c))?.normal ?? null;
+  }
+  /**
+   * Adatta al bordo: i punti si spostano sul solco / sull'attaccatura attorno alla zona
+   * (es. il bordo di un occhio in rilievo). Restituisce quanti punti hanno trovato un bordo
+   * (-1 se non applicabile). Poi si possono rifinire a mano in Modifica.
+   */
+  snapToRim(): number {
+    if (!this.closed || this.points.length < 5 || !this.query) return -1;
+    const n = this.contourNormal();
+    if (!n) return -1;
+    const r = snapToRim(this.points.map((p) => p.position), n, this.query);
+    if (!r) return -1;
+    this.snapshot();
+    this.points = r.points;
+    this.projDir = n;
+    this.update();
+    return r.moved;
+  }
   /** Nuove dimensioni (diametri) della forma corrente. */
   setShapeSize(width: number, height: number): boolean {
     if (!this.shape || !(width > 0 && height > 0)) return false;
     return this.applyShape({ ...this.shape, ra: width / 2, rb: height / 2 });
   }
   /** Direzione verso l'osservatore nello spazio locale del componente (orienta le normali delle forme). */
-  private viewDir(p: Vec3): Vec3 {
+  viewDir(p: Vec3): Vec3 {
     const objs = this.componentId ? this.viewer.getComponentObjects(this.componentId) : null;
     const cam = this.viewer.camera.position.clone();
     if (objs) {

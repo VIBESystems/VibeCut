@@ -1,8 +1,10 @@
-import { Box3 } from 'three';
+import { Box3, Euler, Vector3 } from 'three';
 import type { OperationRequest, OperationResultData } from '../../model/operations';
 import type { RepairKind } from '../../model/repairOps';
 import type { PlaneCutData } from '../../model/cutOps';
 import type { SurfaceCutData } from '../../model/surfaceCutOps';
+import type { MoldCutData } from '../../model/moldCutOps';
+import type { MoldCutParams } from '../../engine/moldCut';
 import type { ConnectorParams, ConnectorPlacement } from '../../engine/connectors';
 
 /** Incastri di una coppia di parti, memorizzati in entrambe (per modificarli o eliminarli). */
@@ -641,6 +643,179 @@ export class ModelService {
     return r ? { ...r, created } : null;
   }
 
+  /**
+   * Taglio a stampo (1.9.0). `params` nello spazio locale della geometria. Contorno chiuso:
+   * [pezzo, parte principale] con il fondo della sede come faccia di taglio per gli incastri;
+   * linea aperta: una parte per ogni guscio, prima quelle del lato A.
+   */
+  async moldCut(id: string, params: MoldCutParams, control: SurfacePoint[], more: MoldCutParams[] = []) {
+    const c = this.component(id);
+    if (!c) return null;
+    let created: string[] = [];
+    const r = await this.runOperation(`Taglio a stampo: ${c.name}${more.length ? ` (${more.length + 1} contorni)` : ''}`, { type: 'moldCut', geometryId: c.geometryId, params, more: more.length ? more : undefined }, (doc, geoms, data) => {
+      const d = data as unknown as MoldCutData;
+      const ids = geoms.map(() => newId('c'));
+      // una chiave per ogni faccia: il pezzo i ha la sua, la parte principale le ha tutte
+      const keys = d.cutFaces.map(() => newId('cut'));
+      const prev = (c.meta?.cutFaces as CutFaceMeta[]) ?? [];
+      const faceMeta = (k: number, flip: boolean): CutFaceMeta => {
+        const cf = d.cutFaces[k];
+        // cf.normal va dalla sede (parte principale) al pezzo: per il pezzo va invertita (verso la compagna)
+        return { key: keys[k], positions: cf.positions, indices: cf.indices, area: cf.area, normal: flip ? (cf.normal.map((x) => -x) as [number, number, number]) : cf.normal };
+      };
+      const parts: ComponentDoc[] = geoms.map((g, i) => {
+        const main = d.open ? i === 0 : i === geoms.length - 1;
+        const faces = d.open ? prev : main ? [...prev, ...d.cutFaces.map((_, k) => faceMeta(k, false))] : i < d.cutFaces.length ? [...prev, faceMeta(i, true)] : prev;
+        return {
+          ...c,
+          id: ids[i],
+          name: `${c.name} · ${d.names[i] ?? 'parte ' + (i + 1)}`,
+          color: main || c.filament ? c.color : PALETTE[this.colorIdx++ % PALETTE.length],
+          geometryId: g.geometryId,
+          originalGeometryId: g.geometryId,
+          source: { fileName: c.source.fileName, format: 'derived' },
+          meta: {
+            ...c.meta,
+            cutFrom: c.id,
+            cutRole: main ? 'main' : 'detached',
+            cut: { kind: 'mold', control, closed: !d.open },
+            cutFaces: faces,
+          },
+        };
+      });
+      created = ids;
+      const idx = doc.components.findIndex((x) => x.id === id);
+      const list = [...doc.components];
+      list.splice(idx, 1, ...parts);
+      return { ...doc, components: list };
+    });
+    if (r) this.store.select([created[0]]);
+    return r ? { ...r, created } : null;
+  }
+
+  /**
+   * Altezza di stampa (1.9.0): scala la GEOMETRIA dei componenti (non la trasformazione, così
+   * tolleranze e misure restano in mm veri) perché l'insieme selezionato sia alto `height` mm
+   * lungo Z; le posizioni sono scalate attorno al punto più basso, poi tutto viene appoggiato
+   * sul piano e inquadrato.
+   */
+  async setPrintHeight(ids: string[], height: number): Promise<boolean> {
+    if (!(height > 0)) return false;
+    let zmin = Infinity, zmax = -Infinity, xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
+    for (const id of ids) {
+      const b = this.viewer.worldBounds(id);
+      if (!b) continue;
+      zmin = Math.min(zmin, b.min.z); zmax = Math.max(zmax, b.max.z);
+      xmin = Math.min(xmin, b.min.x); xmax = Math.max(xmax, b.max.x);
+      ymin = Math.min(ymin, b.min.y); ymax = Math.max(ymax, b.max.y);
+    }
+    const H = zmax - zmin;
+    if (!(H > 1e-9)) return false;
+    const f = height / H;
+    if (Math.abs(f - 1) < 1e-9) return true;
+    // scala uniforme attorno al punto (centro XY, quota minima): l'insieme resta montato; poi
+    // tutto scende insieme di zmin (appoggiato sul piano) → un solo passo nella cronologia
+    const pivot = [(xmin + xmax) / 2, (ymin + ymax) / 2, zmin];
+    const label = `Altezza di stampa ${round(height)} mm`;
+    const opId = this.store.beginOperation(label);
+    this.lastError = null;
+    try {
+      const scaled = new Map<string, string>();
+      for (const id of ids) {
+        const c = this.component(id);
+        if (!c) continue;
+        const res = await this.worker.op({ type: 'scale', geometryId: c.geometryId, factor: f }, (st) => this.store.updateOperation(opId, st), this.viewer.knownMeshes());
+        for (const g of res.geometries) this.registerGeometry(g);
+        this.store.setMemory(res.memory);
+        scaled.set(id, res.geometries[0].geometryId);
+      }
+      this.store.commit(label, (doc) =>
+        updateComponents(doc, [...scaled.keys()], (cc) => {
+          const p = cc.transform.position;
+          const faces = (cc.meta?.cutFaces as CutFaceMeta[] | undefined)?.map((x) => ({ ...x, positions: x.positions.map((v) => v * f), area: x.area * f * f }));
+          const pos = [0, 1, 2].map((k) => round(pivot[k] + (p[k] - pivot[k]) * f - (k === 2 ? zmin : 0))) as [number, number, number];
+          const meta: Record<string, unknown> = { ...cc.meta, ...(faces ? { cutFaces: faces } : {}) };
+          // uno spostamento di vista esplosa scala con il resto
+          if (Array.isArray(meta.explodeOffset)) meta.explodeOffset = (meta.explodeOffset as number[]).map((v) => v * f);
+          return { geometryId: scaled.get(cc.id)!, originalGeometryId: scaled.get(cc.id)!, transform: { ...cc.transform, position: pos }, meta };
+        }),
+      );
+      void this.analyzeMissing();
+    } catch (e) {
+      this.lastError = errorText(e);
+      this.store.notify('error', `${label}: ${errorText(e)}`);
+      return false;
+    } finally {
+      this.store.endOperation(opId);
+    }
+    await this.syncViewer();
+    this.viewer.frameSelection();
+    return true;
+  }
+
+  /**
+   * Vista esplosa (1.9.0): la parte più grande resta ferma, le altre si allontanano di `distance`
+   * mm lungo la normale della faccia di taglio in comune (o dal centro della parte più grande). Lo
+   * spostamento è vero (annullabile) e resta in `meta.explodeOffset` per "Ricomponi".
+   */
+  explode(ids: string[], distance: number) {
+    const boxes = ids.map((id) => [id, this.viewer.worldBounds(id)] as const).filter((x) => x[1]);
+    if (boxes.length < 2 || !(distance > 0)) return;
+    // la parte più grande resta ferma; le altre si allontanano lungo la normale della faccia di
+    // taglio in comune con un'altra parte selezionata (dalla compagna verso fuori), altrimenti
+    // lungo la direzione centro della parte più grande → centro della parte
+    const vol = (b: Box3) => { const s = b.getSize(new Vector3()); return s.x * s.y * s.z; };
+    const [anchorId, anchorBox] = boxes.reduce((m, x) => (vol(x[1]!) > vol(m[1]!) ? x : m));
+    const C = anchorBox!.getCenter(new Vector3());
+    const diag = anchorBox!.max.distanceTo(anchorBox!.min) || 1;
+    const sel = new Set(ids);
+    const moves = new Map<string, [number, number, number]>();
+    for (const [id, b] of boxes) {
+      if (id === anchorId) continue;
+      const comp = this.component(id);
+      let d: Vector3 | null = null;
+      const faces = (comp?.meta?.cutFaces as CutFaceMeta[] | undefined) ?? [];
+      for (let i = faces.length - 1; i >= 0 && !d; i--) {
+        const shared = [...sel].some((o) => o !== id && ((this.component(o)?.meta?.cutFaces as CutFaceMeta[] | undefined) ?? []).some((f) => f.key === faces[i].key));
+        if (!shared || !comp) continue;
+        const r = comp.transform.rotation.map((x) => (x * Math.PI) / 180);
+        d = new Vector3(...faces[i].normal).applyEuler(new Euler(r[0], r[1], r[2], 'XYZ')).negate();
+      }
+      if (!d) {
+        d = b!.getCenter(new Vector3()).sub(C);
+        if (d.length() < 1e-6 * diag) d.set(0, 0, 1);
+      }
+      d.normalize().multiplyScalar(distance);
+      moves.set(id, [d.x, d.y, d.z]);
+    }
+    this.store.commit('Vista esplosa', (doc) =>
+      updateComponents(doc, [...moves.keys()], (c) => {
+        const m = moves.get(c.id)!;
+        const prev = (c.meta?.explodeOffset as [number, number, number] | undefined) ?? [0, 0, 0];
+        const p = c.transform.position;
+        return {
+          transform: { ...c.transform, position: [round(p[0] + m[0]), round(p[1] + m[1]), round(p[2] + m[2])] },
+          meta: { ...c.meta, explodeOffset: [prev[0] + m[0], prev[1] + m[1], prev[2] + m[2]] },
+        };
+      }),
+    );
+  }
+
+  /** Riporta i componenti esplosi nella posizione di montaggio. */
+  collapse(ids: string[]) {
+    const ex = ids.filter((id) => this.component(id)?.meta?.explodeOffset);
+    if (!ex.length) return;
+    this.store.commit('Ricomponi', (doc) =>
+      updateComponents(doc, ex, (c) => {
+        const m = c.meta!.explodeOffset as [number, number, number];
+        const p = c.transform.position;
+        const meta = { ...c.meta };
+        delete meta.explodeOffset;
+        return { transform: { ...c.transform, position: [round(p[0] - m[0]), round(p[1] - m[1]), round(p[2] - m[2])] }, meta };
+      }),
+    );
+  }
+
   /** Riallinea il viewer al documento (es. dopo anteprime che spostano gli oggetti). */
   refreshViewer() {
     void this.syncViewer();
@@ -788,4 +963,5 @@ export const REPAIR_LABELS: Record<RepairKind, string> = {
   removeSmallShells: 'Rimozione gusci piccoli',
   splitShells: 'Separazione componenti',
   remesh: 'Ricostruzione volumetrica',
+  simplify: 'Semplificazione',
 };

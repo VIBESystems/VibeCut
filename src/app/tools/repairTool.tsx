@@ -45,6 +45,7 @@ function RepairPanel({ ctx }: { ctx: ToolContext }) {
   const [minShell, setMinShell] = useState(0.1);
   const [remeshEdge, setRemeshEdge] = useState(0);
   const [maxHole, setMaxHole] = useState(0);
+  const [simplifyTarget, setSimplifyTarget] = useState(0);
   const [result, setResult] = useState<{ name: string; data: RepairResultData } | null>(null);
   const c = selection.length === 1 ? components.find((x) => x.id === selection[0]) : undefined;
   const gi = c ? info[c.geometryId] : undefined;
@@ -59,6 +60,7 @@ function RepairPanel({ ctx }: { ctx: ToolContext }) {
 
   if (!c) return <p className="hint">Seleziona un solo componente da analizzare.</p>;
   const diag = gi ? Math.hypot(...gi.stats.size) : 100;
+  const triCount = gi ? gi.stats.triangles : 0;
 
   const run = async (kind: RepairKind, params: Record<string, unknown> = {}) => {
     const r = await ctx.models.repair(c.id, kind, { selfIntersections: withSI, ...params }, asCopy);
@@ -146,6 +148,32 @@ function RepairPanel({ ctx }: { ctx: ToolContext }) {
         Gusci piccoli: soglia % volume
         <NumberField value={minShell} step={0.1} min={0} max={100} onCommit={setMinShell} />
       </label>
+      <h3>Semplificazione (meno triangoli)</h3>
+      <p className="hint">
+        Ora: <b>{int(triCount)}</b> triangoli. I modelli generati con l'IA ne hanno spesso milioni: per la FDM ne bastano 200–300 mila, per la resina circa 1 milione.
+        Meglio semplificare <b>prima</b> di tagliare e colorare.
+      </p>
+      <div className="btn-row">
+        {[50, 25, 10].map((pct) => (
+          <button key={pct} disabled={busy || triCount < 200} onClick={() => setSimplifyTarget(Math.round((triCount * pct) / 100))}>
+            {pct}%
+          </button>
+        ))}
+        {[1000000, 300000].map((n) => (
+          <button key={n} disabled={busy || triCount <= n} onClick={() => setSimplifyTarget(n)}>
+            {n >= 1e6 ? '1 milione' : `${n / 1000} mila`}
+          </button>
+        ))}
+      </div>
+      <label className="field inline">
+        Triangoli obiettivo
+        <NumberField value={simplifyTarget || Math.round(triCount / 2)} step={10000} min={100} decimals={0} onCommit={setSimplifyTarget} />
+      </label>
+      <div className="btn-row">
+        <button disabled={busy || triCount < 200} onClick={() => run('simplify', { targetTriangles: simplifyTarget || Math.round(triCount / 2) })} title="Riduce i triangoli mantenendo la forma (collasso degli spigoli con errore minimo), poi verifica che il solido resti chiuso. Con «crea una copia riparata» puoi confrontare il risultato con l'originale.">
+          Semplifica
+        </button>
+      </div>
       <h3>Ultima risorsa</h3>
       <label className="field inline">
         Risoluzione (mm)

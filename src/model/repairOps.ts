@@ -14,6 +14,7 @@ import {
   voxelRemesh,
 } from '../engine/repair/meshRepair';
 import type { IndexedMesh } from '../engine/types';
+import { MeshoptSimplifier } from 'meshoptimizer';
 import { registerOperation } from './operations';
 
 /**
@@ -23,7 +24,7 @@ import { registerOperation } from './operations';
  *  2. viene VERIFICATA rianalizzando il risultato: il resoconto riporta i
  *     problemi prima e dopo, mai solo ciò che l'algoritmo "dichiara" di aver fatto.
  */
-export type RepairKind = RepairId | 'auto';
+export type RepairKind = RepairId | 'auto' | 'simplify';
 
 export interface RepairStep {
   step: string;
@@ -41,7 +42,7 @@ export interface RepairResultData {
 
 declare module './operations' {
   interface OperationRegistry {
-    repair: { type: 'repair'; geometryId: string; repair: RepairKind; params?: { tolerance?: number; maxHoleEdges?: number; minShellFraction?: number; remeshEdge?: number; selfIntersections?: boolean } };
+    repair: { type: 'repair'; geometryId: string; repair: RepairKind; params?: { tolerance?: number; maxHoleEdges?: number; minShellFraction?: number; remeshEdge?: number; selfIntersections?: boolean; targetTriangles?: number } };
   }
 }
 
@@ -157,6 +158,26 @@ registerOperation('repair', async (req, { store, manifold, progress }) => {
       outs = [r.mesh];
       break;
     }
+    case 'simplify': {
+      // Semplificazione (1.9.0, meshoptimizer – MIT): collasso degli spigoli con errore quadratico,
+      // poi la pipeline automatica per garantire un solido chiuso e manifold
+      const tri0 = src.mesh.indices.length / 3;
+      const target = Math.max(100, Math.min(tri0, Math.round(p.targetTriangles ?? tri0 / 2)));
+      progress(`Semplificazione: ${tri0.toLocaleString('it-IT')} → ${target.toLocaleString('it-IT')} triangoli`);
+      await MeshoptSimplifier.ready;
+      const w = mergeCloseVertices(src.mesh, diagOf(src.mesh) * 1e-6).mesh;
+      const pos = new Float32Array(w.positions);
+      const [idx, err] = MeshoptSimplifier.simplify(new Uint32Array(w.indices), pos, 3, target * 3, 1, []);
+      const [remap, unique] = MeshoptSimplifier.compactMesh(idx);
+      const np = new Float32Array(unique * 3);
+      for (let v = 0; v < remap.length; v++) if (remap[v] !== 0xffffffff) for (let k = 0; k < 3; k++) np[3 * remap[v] + k] = pos[3 * v + k];
+      const r = autoRepair({ positions: np, indices: idx }, {});
+      const tri1 = r.mesh.indices.length / 3;
+      steps.push({ step: 'Semplificazione', detail: `${tri0.toLocaleString('it-IT')} → ${tri1.toLocaleString('it-IT')} triangoli (${((100 * tri1) / tri0).toFixed(1)}%), scostamento massimo ≈ ${(err * MeshoptSimplifier.getScale(pos, 3)).toFixed(3)} mm` }, ...r.steps.filter((x) => !/^0(\/0)? /.test(x.detail)));
+      if (src.faceColors) warnings.push('La semplificazione cambia i triangoli: i colori dipinti sono stati riportati per vicinanza, controllali (meglio semplificare prima di colorare).');
+      outs = [r.mesh];
+      break;
+    }
     case 'remesh': {
       const edge = p.remeshEdge ?? diagOf(src.mesh) / 200;
       progress(`Ricostruzione volumetrica (lato ${edge.toFixed(3)} mm)`);
@@ -174,7 +195,7 @@ registerOperation('repair', async (req, { store, manifold, progress }) => {
     }
   }
   progress('Verifica del risultato');
-  const geometries = outs.map((m, i) => store.create(m, `Riparazione: ${req.repair}${outs.length > 1 ? ` (${i + 1})` : ''}`, { from: [src], relTol: req.repair === 'remesh' ? 0.02 : 1e-4 }));
+  const geometries = outs.map((m, i) => store.create(m, `Riparazione: ${req.repair}${outs.length > 1 ? ` (${i + 1})` : ''}`, { from: [src], relTol: req.repair === 'remesh' || req.repair === 'simplify' ? 0.02 : 1e-4 }));
   const after = geometries.map((g) => diagnoseMesh(g.mesh, wasm, { selfIntersections: si }));
   const data: RepairResultData = { repair: req.repair, steps, before, after, analyses: after, warnings };
   return { geometries, data };

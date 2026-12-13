@@ -212,12 +212,46 @@ richiesta `surfaceCut.flatBottom`; senza l'opzione i candidati e il risultato so
   nessun caso valido con la membrana e rifiutato col fondo piatto), `test:connectors` (prolungamento
   sull'occhio con fondo piatto).
 
+### 1.9.0 – taglio a stampo (`moldCut.ts`) e Adatta al bordo
+**Necessità documentata**: sui modelli bitorzoluti (amigurumi, modelli generati con l'IA) l'incisione segue
+la superficie e il contorno resta imperfetto; il taglio di tipo "formina" usato da altri programmi produce
+pareti dritte e fondo piatto per costruzione. È un **modulo nuovo**: il motore della Fase 0 non cambia.
+- `moldFrame`: il contorno (punti di superficie) viene proiettato sul piano ⟂ alla direzione `d`, semplificato
+  e orientato in senso antiorario; se la proiezione si auto-interseca → errore "gira la vista".
+- `buildMoldMesh`: loft di sezioni del poligono lungo `d`: dalla quota davanti al modello fino al punto più
+  profondo del contorno pareti dritte, poi `depth` mm con svasatura (offset a spigoli vivi fino a `taper`% del
+  raggio equivalente, ripiego in scala attorno al baricentro) e smusso del fondo (5 sezioni a quarto di cerchio).
+  Tappi con earcut; orientamento corretto dal segno del volume.
+- `moldCut` (contorno chiuso): pezzo = modello ∩ stampo ristretto del `gap` (solo le pareti); resto =
+  modello − stampo. Il fondo dello stampo è la faccia di taglio (`CutFace` piana, normale dalla sede al pezzo)
+  per gli incastri. Linea aperta: la linea è prolungata oltre gli estremi e chiusa con un rettangolo lontano da
+  un lato; le due parti sono decomposte in gusci, frammenti microscopici scartati.
+- Verifiche: parti chiuse e manifold (`diagnoseMesh`), pezzo/resto non vuoti, avviso se il pezzo ha più gusci.
+- Più contorni (`moldCutOps`, richiesta `more`): ogni contorno chiuso viene tagliato in sequenza sulla parte che
+  resta (pezzo_i = resto_{i−1} ∩ stampo_i ristretto, resto_i = resto_{i−1} − stampo_i); un errore indica il
+  contorno ("Contorno 2: …"). Parti: pezzi 1…n, poi la parte principale; una faccia di taglio per pezzo.
+- `pathShapes.snapToRim(points, n, q)` (**Adatta al bordo**): per ogni punto 48 campioni radiali (0,6–1,5 ρ)
+  dell'altezza lungo n (raycast, solo facce rivolte verso n), media mobile a 3; si sceglie il fondo della valle
+  più profonda (minimo tolta la pendenza generale, profondità rispetto ai massimi ai lati), altrimenti il
+  massimo della derivata seconda (attaccatura concava); mediana circolare su 5 punti. Nessun bordo → punti fermi.
+- Test `test:moldcut`: occhio con gioco/svasatura/smusso, contorno seghettato su testa a punti d'uncinetto,
+  linea aperta sul manichino, contorno a 8 → errore, incastro sul fondo, Adatta al bordo (solco r 3,2 mm:
+  da 2,4 → 2,96 e da 4,3 → 3,16; sfera liscia 0 punti spostati).
+
+**Semplificazione** (`repairOps`, `repair: 'simplify'`): `MeshoptSimplifier.simplify` (meshoptimizer, MIT) dopo
+la saldatura dei vertici, compattazione, poi la pipeline di riparazione automatica; colori dipinti trasferiti
+per vicinanza (tolleranza 2%). Test: manichino 75 098 → 18 774 triangoli, volume −0,23%, scostamento ≈ 0,04 mm.
+
+**Perno a D** (`connectors.ts`, `shape: 'dkey'`): sezione = cerchio ∩ semipiano a `DKEY_CUT` = ½ raggio nominale
+dal bordo (il gioco sposta anche il lato piatto), estrusione con scala per la rastremazione.
+
 ### Altri moduli del motore (Fasi 3–8)
 | Modulo | Funzione |
 |---|---|
 | `meshStats.ts` | volume, area, gusci, genere, statistiche per guscio |
 | `repair/meshDiagnostics.ts` | diagnosi: bordi aperti, fori, non-manifold, orientamento, cavità, degeneri, auto-intersezioni |
 | `repair/meshRepair.ts` | riparazioni: saldatura, duplicati, degeneri, orientamento con cavità, separazione non-manifold, chiusura fori, gusci, unione (Manifold), rimesh voxel |
+| `moldCut.ts` | taglio a stampo (1.9.0): loft del contorno lungo la vista, booleane Manifold, linea aperta |
 | `planeCut.ts` | taglio planare con chiusura per pezzo (Manifold `splitByPlane`) e verifica delle sezioni |
 | `connectors.ts`, `connectorPlacement.ts` | incastri e connettori (booleane Manifold, verifiche di interferenza, posizionamento automatico) |
 | `io/exporters.ts` | scrittura STL binario, OBJ+MTL, 3MF (materiali, gruppi multiparte), ZIP |

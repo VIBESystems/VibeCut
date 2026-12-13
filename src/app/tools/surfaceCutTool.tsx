@@ -1,5 +1,9 @@
-import { useEffect, useReducer, useState } from 'react';
-import type { SurfacePoint } from '../../engine/types';
+import { useEffect, useReducer, useRef, useState } from 'react';
+import { DoubleSide, EdgesGeometry, Group, LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial, MeshStandardMaterial, BufferGeometry, BufferAttribute, Box3, Vector3 } from 'three';
+import type { GeometryPayload } from '../../worker/protocol';
+import { buildMoldMesh, type MoldCutParams } from '../../engine/moldCut';
+import type { SurfacePoint, Vec3 } from '../../engine/types';
+import type { MoldCutData } from '../../model/moldCutOps';
 import type { SurfaceCutData } from '../../model/surfaceCutOps';
 import { fmt } from '../components/ComponentsPanel';
 import { IconSurfaceCut } from '../components/icons';
@@ -27,13 +31,28 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
   const saved = useScene((s) => (s.doc.extras.surfacePaths as SavedPath[] | undefined) ?? EMPTY);
   const busy = useScene((s) => s.operations.length > 0);
   const viewRev = useScene((s) => s.viewRev);
-  const [, force] = useReducer((x: number) => x + 1, 0);
+  const [rev, force] = useReducer((x: number) => x + 1, 0);
   const [xray, setXray] = useState(false);
   const [checkSI, setCheckSI] = useState(true);
   const [flatBottom, setFlatBottom] = useState(true);
   const [smoothLevel, setSmoothLevel] = useState<ContourLevel>('medium');
   const [autoSmooth, setAutoSmooth] = useState(true);
   const [result, setResult] = useState<{ data: SurfaceCutData; created: string[] } | null>(null);
+  const [moldResult, setMoldResult] = useState<{ data: MoldCutData; created: string[] } | null>(null);
+  const [method, setMethod] = useState<'mold' | 'incise'>('mold');
+  const [mold, setMold] = useState({ depth: 2, taper: 0, bevel: 0, gap: 0.15 });
+  /** direzione di taglio fissata dalla vista (spazio locale); null = automatica */
+  const [customDir, setCustomDir] = useState<Vec3 | null>(null);
+  const [previewErr, setPreviewErr] = useState<string | null>(null);
+  const [rimInfo, setRimInfo] = useState<string | null>(null);
+  /** direzione usata dall'anteprima: il taglio usa esattamente quella */
+  const moldDirRef = useRef<Vec3 | null>(null);
+  const [hasMoldDir, setHasMoldDir] = useState(false);
+  /** bozza: taglio calcolato ma non applicato (Approva / Torna a modificare) */
+  const [draft, setDraft] = useState<{ componentId: string; sig: string; data: MoldCutData } | null>(null);
+  const [building, setBuilding] = useState(false);
+  /** contorni già pronti da tagliare insieme al corrente (stesso componente) */
+  const [queued, setQueued] = useState<{ componentId: string; params: MoldCutParams }[]>([]);
   const [error, setError] = useState<string | null>(null);
   const c = selection.length === 1 ? components.find((x) => x.id === selection[0]) : undefined;
 
@@ -58,6 +77,111 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
     ctx.viewer.setXray(xray);
   }, [ctx, xray]);
 
+  // anteprima dello stampo: solido arancione trasparente nello spazio locale del componente
+  useEffect(() => {
+    const id = c?.id;
+    if (!id) return;
+    const clear = () => ctx.viewer.setComponentOverlay(id, 'moldPreview', null);
+    const dense = ed.getDense();
+    // con la bozza visibile l'anteprima arancione si nasconde ma la direzione resta quella della bozza
+    if (draft) return clear(), clear;
+    if (method !== 'mold' || dense.length < 2 || (!ed.closed && ed.mode === 'draw' && dense.length < 2)) {
+      moldDirRef.current = null;
+      setHasMoldDir(false);
+      setPreviewErr(null);
+      clear();
+      return clear;
+    }
+    const objs = ctx.viewer.getComponentObjects(id);
+    if (!objs) return clear;
+    const pts = dense.map((p) => p.position);
+    const cen = pts.reduce((a, p) => [a[0] + p[0] / pts.length, a[1] + p[1] / pts.length, a[2] + p[2] / pts.length] as Vec3, [0, 0, 0] as Vec3);
+    let dir: Vec3 | null = customDir;
+    if (!dir && ed.closed) {
+      const n = ed.contourNormal();
+      dir = n && [-n[0], -n[1], -n[2]];
+    }
+    if (!dir) {
+      // linea aperta senza direzione fissata: quella della vista mentre la si disegna
+      const v = ed.viewDir(cen);
+      dir = [-v[0], -v[1], -v[2]];
+    }
+    moldDirRef.current = dir;
+    setHasMoldDir(true);
+    const geo = objs.mesh.geometry;
+    if (!geo.boundingBox) geo.computeBoundingBox();
+    const bb = geo.boundingBox!;
+    const corners: Vec3[] = [];
+    for (const x of [bb.min.x, bb.max.x]) for (const y of [bb.min.y, bb.max.y]) for (const z of [bb.min.z, bb.max.z]) corners.push([x, y, z]);
+    const dd = Math.hypot(...dir);
+    const hs = corners.map((q) => (q[0] * dir![0] + q[1] * dir![1] + q[2] * dir![2]) / dd);
+    try {
+      const { mesh } = buildMoldMesh({ outline: pts, open: !ed.closed, direction: dir, ...mold }, [Math.min(...hs), Math.max(...hs)], ed.query ? ed.query.meanEdgeLength * 0.25 : 0);
+      const g = new BufferGeometry();
+      g.setAttribute('position', new BufferAttribute(mesh.positions as Float32Array, 3));
+      g.setIndex(new BufferAttribute(mesh.indices, 1));
+      const grp = new Group();
+      const m = new Mesh(g, new MeshBasicMaterial({ color: 0xff8a00, transparent: true, opacity: ed.closed ? 0.28 : 0.12, depthWrite: false, side: DoubleSide }));
+      m.raycast = () => {};
+      m.renderOrder = 30;
+      const edges = new LineSegments(new EdgesGeometry(g, 25), new LineBasicMaterial({ color: 0xff6a00, transparent: true, opacity: 0.8, depthTest: false }));
+      edges.raycast = () => {};
+      edges.renderOrder = 31;
+      grp.add(m, edges);
+      ctx.viewer.setComponentOverlay(id, 'moldPreview', grp);
+      setPreviewErr(null);
+    } catch (e) {
+      setPreviewErr((e as Error).message);
+      clear();
+    }
+    return clear;
+  }, [ctx, ed, c?.id, c?.geometryId, method, mold, customDir, rev, viewRev, !!draft]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // anteprima dei contorni messi da parte (stesso stampo, più chiaro)
+  const myQueue = queued.filter((q) => q.componentId === c?.id);
+  useEffect(() => {
+    const id = c?.id;
+    if (!id) return;
+    const clear = () => ctx.viewer.setComponentOverlay(id, 'moldQueue', null);
+    const objs = ctx.viewer.getComponentObjects(id);
+    if (method !== 'mold' || !myQueue.length || !objs || draft) return clear(), clear;
+    const geo = objs.mesh.geometry;
+    if (!geo.boundingBox) geo.computeBoundingBox();
+    const bb = geo.boundingBox!;
+    const grp = new Group();
+    for (const q of myQueue) {
+      const dir = q.params.direction;
+      const dd = Math.hypot(...dir);
+      const hs: number[] = [];
+      for (const x of [bb.min.x, bb.max.x]) for (const y of [bb.min.y, bb.max.y]) for (const z of [bb.min.z, bb.max.z]) hs.push((x * dir[0] + y * dir[1] + z * dir[2]) / dd);
+      try {
+        const { mesh } = buildMoldMesh(q.params, [Math.min(...hs), Math.max(...hs)], ed.query ? ed.query.meanEdgeLength * 0.25 : 0);
+        const g = new BufferGeometry();
+        g.setAttribute('position', new BufferAttribute(mesh.positions as Float32Array, 3));
+        g.setIndex(new BufferAttribute(mesh.indices, 1));
+        const m = new Mesh(g, new MeshBasicMaterial({ color: 0xffb347, transparent: true, opacity: 0.22, depthWrite: false, side: DoubleSide }));
+        m.raycast = () => {};
+        m.renderOrder = 30;
+        const edges = new LineSegments(new EdgesGeometry(g, 25), new LineBasicMaterial({ color: 0xff9a2e, transparent: true, opacity: 0.7, depthTest: false }));
+        edges.raycast = () => {};
+        edges.renderOrder = 31;
+        grp.add(m, edges);
+      } catch {
+        /* contorno già verificato quando è stato aggiunto */
+      }
+    }
+    ctx.viewer.setComponentOverlay(id, 'moldQueue', grp);
+    return clear;
+  }, [ctx, c?.id, c?.geometryId, method, queued, !!draft]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // la bozza vale solo per i parametri con cui è stata costruita
+  useEffect(() => {
+    if (draft && (draft.componentId !== c?.id || method !== 'mold' || draftSig() !== draft.sig)) discardDraft();
+  }); // eslint-disable-line react-hooks/exhaustive-deps
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  useEffect(() => () => hideDraft(draftRef.current?.componentId), []); // eslint-disable-line react-hooks/exhaustive-deps
+
   // uscita dallo strumento
   useEffect(
     () => () => {
@@ -67,7 +191,7 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
     [ctx, ed],
   );
 
-  if (!c && !result) return <p className="hint">Seleziona un solo componente su cui disegnare il percorso.</p>;
+  if (!c && !result && !moldResult) return <p className="hint">Seleziona un solo componente su cui disegnare il percorso.</p>;
 
   const savePath = () => {
     if (!c || ed.points.length < 2) return;
@@ -77,6 +201,129 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
   };
   const deletePath = (id: string) =>
     sceneStore.commit('Elimina percorso', (doc) => ({ ...doc, extras: { ...doc.extras, surfacePaths: saved.filter((p) => p.id !== id) } }));
+
+  /** parametri del contorno corrente (null se non è pronto per il taglio) */
+  const currentParams = (): MoldCutParams | null => {
+    const dir = moldDirRef.current;
+    if (!dir || previewErr || ed.points.length < 2) return null;
+    return { outline: ed.getDense().map((p) => p.position), open: !ed.closed, direction: dir, ...mold };
+  };
+  const queueCurrent = () => {
+    const p = currentParams();
+    if (!c || !p || p.open) return;
+    setQueued((q) => [...q, { componentId: c.id, params: p }]);
+    ed.clear();
+    setCustomDir(null);
+    setRimInfo(null);
+  };
+  /** contorni da tagliare (in coda + corrente) oppure un messaggio d'errore */
+  const moldList = (): MoldCutParams[] | string => {
+    const cur = currentParams();
+    if (myQueue.length && cur?.open) return 'Con più contorni servono solo contorni chiusi: chiudi il percorso o cancellalo.';
+    return [...myQueue.map((q) => q.params), ...(cur && (!cur.open || !myQueue.length) ? [cur] : [])];
+  };
+  /** firma dei parametri: se cambia, la bozza non è più valida */
+  const draftSig = () => {
+    const l = moldList();
+    return typeof l === 'string' ? l : JSON.stringify(l.map((p) => [p.outline.length, p.outline[0], p.outline[p.outline.length - 1], p.direction, p.depth, p.taper, p.bevel, p.gap, p.open]));
+  };
+  const showDraft = (id: string, geoms: GeometryPayload[], d: MoldCutData, list: MoldCutParams[]) => {
+    const objs = ctx.viewer.getComponentObjects(id);
+    if (!objs) return;
+    for (const ch of objs.group.children) if (!ch.name.startsWith('overlay:')) ch.visible = false;
+    const grp = new Group();
+    const COLORS = [0xf2994a, 0x56ccf2, 0x6fcf97, 0xbb6bd9, 0xf2c94c, 0xeb5757];
+    const boxes = geoms.map((g) => {
+      const b = new Box3();
+      const P = g.mesh!.positions;
+      for (let i = 0; i < P.length; i += 3) b.expandByPoint(new Vector3(P[i], P[i + 1], P[i + 2]));
+      return b;
+    });
+    const mainIdx = d.open ? -1 : geoms.length - 1;
+    // spostamento di ogni parte: i pezzi escono dalla sede lungo la direzione di taglio (verso chi guarda),
+    // con la linea aperta i due lati si allontanano tra loro
+    const offsets = geoms.map(() => new Vector3());
+    if (!d.open) {
+      geoms.forEach((_, i) => {
+        if (i === mainIdx) return;
+        const dir = list[i]?.direction ?? list[0].direction;
+        const size = boxes[i].getSize(new Vector3()).length();
+        offsets[i] = new Vector3(...dir).normalize().multiplyScalar(-Math.max(3, size * 0.8));
+      });
+    } else {
+      const cen = (from: number, to: number) => {
+        const v = new Vector3();
+        for (let i = from; i < to; i++) v.add(boxes[i].getCenter(new Vector3()).multiplyScalar(1 / (to - from)));
+        return v;
+      };
+      const sep = cen(d.leftCount, geoms.length).sub(cen(0, d.leftCount));
+      const dist = Math.max(3, boxes.reduce((m, b) => Math.max(m, b.getSize(new Vector3()).length()), 0) * 0.08);
+      sep.normalize().multiplyScalar(dist / 2);
+      geoms.forEach((_, i) => offsets[i].copy(sep).multiplyScalar(i < d.leftCount ? -1 : 1));
+    }
+    geoms.forEach((g, i) => {
+      const bg = new BufferGeometry();
+      bg.setAttribute('position', new BufferAttribute(g.mesh!.positions, 3));
+      bg.setAttribute('normal', new BufferAttribute(g.mesh!.normals, 3));
+      bg.setIndex(new BufferAttribute(g.mesh!.indices, 1));
+      const m = new Mesh(bg, new MeshStandardMaterial({ color: i === mainIdx ? 0xb9bcc4 : COLORS[i % COLORS.length], roughness: 0.7 }));
+      m.raycast = () => {};
+      m.position.copy(offsets[i]);
+      grp.add(m);
+    });
+    ctx.viewer.setComponentOverlay(id, 'moldDraft', grp);
+  };
+  const hideDraft = (id: string | undefined) => {
+    if (!id) return;
+    ctx.viewer.setComponentOverlay(id, 'moldDraft', null);
+    const objs = ctx.viewer.getComponentObjects(id);
+    if (objs) for (const ch of objs.group.children) if (!ch.name.startsWith('overlay:')) ch.visible = true;
+  };
+  const discardDraft = () => {
+    hideDraft(draft?.componentId);
+    setDraft(null);
+  };
+  const buildDraft = async () => {
+    if (!c) return;
+    setError(null);
+    const list = moldList();
+    if (typeof list === 'string') return setError(list);
+    if (!list.length) return;
+    setBuilding(true);
+    try {
+      const res = await ctx.models.previewOperation('Bozza del taglio a stampo', { type: 'moldCut', geometryId: c.geometryId, params: list[0], more: list.length > 1 ? list.slice(1) : undefined });
+      const d = res.data as unknown as MoldCutData;
+      hideDraft(draft?.componentId);
+      showDraft(c.id, res.geometries, d, list);
+      setDraft({ componentId: c.id, sig: draftSig(), data: d });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBuilding(false);
+    }
+  };
+  const runMold = async () => {
+    if (!c) return;
+    discardDraft();
+    setError(null);
+    // i contorni in coda vengono tagliati insieme al corrente (che deve essere chiuso)
+    const list = moldList();
+    if (typeof list === 'string') return setError(list);
+    if (!list.length) return;
+    const r = await ctx.models.moldCut(c.id, list[0], ed.points, list.slice(1));
+    if (r) {
+      setMoldResult({ data: r.data as unknown as MoldCutData, created: r.created });
+      setQueued((q) => q.filter((x) => x.componentId !== c.id));
+      ed.setMode('navigate');
+    } else setError(ctx.models.lastError);
+  };
+  const useViewDir = () => {
+    const pts = ed.getDense().map((p) => p.position);
+    if (!pts.length) return;
+    const cen = pts.reduce((a, p) => [a[0] + p[0] / pts.length, a[1] + p[1] / pts.length, a[2] + p[2] / pts.length] as Vec3, [0, 0, 0] as Vec3);
+    const v = ed.viewDir(cen);
+    setCustomDir([-v[0], -v[1], -v[2]]);
+  };
 
   const run = async () => {
     if (!c || !ed.closed) return;
@@ -177,8 +424,30 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
               <NumberField value={2 * ed.shape.ra} step={0.1} min={0.1} decimals={2} onCommit={(v) => setError(ed.setShapeSize(v, ed.shape ? 2 * ed.shape.rb : v) ? null : 'Con queste dimensioni la forma esce dal modello.')} />
               <span>Altezza (mm)</span>
               <NumberField value={2 * ed.shape.rb} step={0.1} min={0.1} decimals={2} onCommit={(v) => setError(ed.setShapeSize(ed.shape ? 2 * ed.shape.ra : v, v) ? null : 'Con queste dimensioni la forma esce dal modello.')} />
+              <span>Ruota</span>
+              <div className="btn-row">
+                <button onClick={() => ed.rotateShape(-15)} title="Ruota la forma di 15° in senso antiorario">↺ 15°</button>
+                <button onClick={() => ed.rotateShape(15)} title="Ruota la forma di 15° in senso orario">↻ 15°</button>
+              </div>
+              <span>Punti</span>
+              <NumberField value={ed.shapePointCount()} step={2} min={6} decimals={0} onCommit={(v) => setError(ed.setShapeCount(v) ? null : 'Con questo numero di punti la forma esce dal modello.')} />
             </div>
           )}
+          <div className="btn-row">
+            <button
+              onClick={() => {
+                const k = ed.snapToRim();
+                if (k < 0) setRimInfo('Adatta al bordo: serve un contorno chiuso attorno a una zona visibile di fronte (es. un cerchio attorno all\'occhio).');
+                else if (k === 0) setRimInfo('Nessun solco o attaccatura trovato vicino al contorno: i punti sono rimasti dov\'erano.');
+                else setRimInfo(`${k} punti su ${ed.points.length} agganciati al bordo. Rifinisci a mano in Modifica (trascina i punti); Annulla punto torna indietro.`);
+              }}
+              disabled={!ed.closed || ed.points.length < 5}
+              title="Sposta ogni punto sul solco o sull'attaccatura più vicina attorno alla zona (il bordo dell'occhio, del naso…). Poi puoi sistemare i punti a mano in Modifica."
+            >
+              Adatta al bordo
+            </button>
+          </div>
+          {rimInfo && <p className="hint">{rimInfo}</p>}
           <div className="info-line">
             {ed.points.length} punti · {ed.getDense().length} proiettati · {fmt(ed.length, 1)} mm ·{' '}
             {ed.closed ? <b className="ok">chiuso</b> : <b className="warn">aperto</b>}
@@ -204,6 +473,111 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
             </button>
           </div>
           <h3>Taglio</h3>
+          <div className="segmented small" role="radiogroup">
+            <button role="radio" aria-checked={method === 'mold'} className={method === 'mold' ? 'on' : ''} onClick={() => setMethod('mold')} title="Il contorno viene estruso come uno stampino: bordo netto, profondità, svasatura, smusso e gioco regolabili">
+              Stampo (consigliato)
+            </button>
+            <button role="radio" aria-checked={method === 'incise'} className={method === 'incise' ? 'on' : ''} onClick={() => setMethod('incise')} title="Il percorso viene inciso sulla superficie e chiuso da una faccia di taglio (metodo precedente)">
+              Incisione
+            </button>
+          </div>
+          {method === 'mold' && (
+            <>
+              <p className="hint">
+                {ed.points.length < 2
+                  ? 'Disegna un contorno chiuso (es. un cerchio attorno a un occhio) per staccare un pezzo, oppure una linea aperta che attraversa tutto il modello per dividerlo in due.'
+                  : ed.closed
+                  ? 'Lo stampo (arancione) scende dal contorno lungo la direzione di taglio: il pezzo è quello dentro lo stampo. Il bordo sulla superficie è netto anche sui modelli bitorzoluti.'
+                  : 'Linea aperta: lo stampo divide tutto il modello lungo la linea, vista dalla direzione di taglio (es. staccare la base sotto i piedi). La linea viene prolungata oltre il modello.'}
+              </p>
+              <div className="xform-grid two">
+                <span>Direzione</span>
+                <div className="btn-row">
+                  <button onClick={useViewDir} disabled={ed.points.length < 2} title="Il taglio entra nel modello come lo stai guardando adesso">
+                    Usa la vista attuale
+                  </button>
+                  <button onClick={() => setCustomDir(null)} disabled={!customDir} title={ed.closed ? 'Di fronte al contorno' : 'La vista con cui hai disegnato la linea'}>
+                    Automatica
+                  </button>
+                </div>
+                {ed.closed && (
+                  <>
+                    <span>Profondità (mm)</span>
+                    <NumberField value={mold.depth} step={0.5} min={0} decimals={2} onCommit={(v) => setMold({ ...mold, depth: Math.max(0, v) })} />
+                    <span>Svasatura (%)</span>
+                    <NumberField value={mold.taper} step={5} min={0} decimals={0} onCommit={(v) => setMold({ ...mold, taper: Math.max(0, Math.min(80, v)) })} />
+                    <span>Smusso del fondo (mm)</span>
+                    <NumberField value={mold.bevel} step={0.25} min={0} decimals={2} onCommit={(v) => setMold({ ...mold, bevel: Math.max(0, v) })} />
+                    <span>Gioco (mm)</span>
+                    <NumberField value={mold.gap} step={0.05} min={0} decimals={2} onCommit={(v) => setMold({ ...mold, gap: Math.max(0, Math.min(2, v)) })} />
+                  </>
+                )}
+              </div>
+              <p className="hint">
+                {customDir ? 'Direzione: fissata dalla vista. ' : ed.closed ? 'Direzione: di fronte al contorno. ' : 'Direzione: la vista con cui hai disegnato la linea. '}
+                {ed.closed && 'Profondità: oltre il punto più profondo del contorno. Svasatura: il pezzo si restringe verso il fondo (entra più facilmente). Gioco: spazio sulle pareti tra pezzo e sede (FDM 0,15–0,3; resina 0,05–0,15). Le impostazioni restano per il taglio successivo (es. il secondo occhio).'}
+              </p>
+              {previewErr && <div className="verdict-box bad">{previewErr}</div>}
+              {myQueue.length > 0 && (
+                <p className="hint">
+                  <b>{myQueue.length}</b> {myQueue.length === 1 ? 'contorno messo da parte' : 'contorni messi da parte'} (arancione chiaro): verranno tagliati insieme a quello corrente, in un solo passo.
+                </p>
+              )}
+              <div className="btn-row">
+                <button
+                  disabled={busy || !ed.closed || !!previewErr || !hasMoldDir}
+                  onClick={queueCurrent}
+                  title="Mette da parte questo contorno e ne fai un altro (es. il secondo occhio, la bocca): poi un solo taglio stacca tutti i pezzi"
+                >
+                  Aggiungi un altro contorno
+                </button>
+                {myQueue.length > 0 && <button onClick={() => setQueued((q) => q.filter((x) => x.componentId !== c?.id))}>Togli i contorni da parte</button>}
+              </div>
+              {draft && draft.componentId === c?.id ? (
+                <div className="repair-result">
+                  <h3>Bozza (non ancora applicata)</h3>
+                  <div className="verdict-box unk">
+                    {draft.data.open
+                      ? `${draft.data.names.length} parti: ${draft.data.leftCount} da un lato della linea, ${draft.data.names.length - draft.data.leftCount} dall'altro, allontanate per vederle.`
+                      : `${draft.data.pieceCount} ${draft.data.pieceCount === 1 ? 'pezzo' : 'pezzi'} (a colori, sfilati dalla sede) e la parte principale (grigia). Gira la vista per controllare.`}
+                  </div>
+                  <ul className="steps">
+                    {draft.data.names.map((n, i) => (
+                      <li key={i}>
+                        {n}: {fmt(draft.data.volumes.parts[i] ?? 0, 1)} mm³
+                      </li>
+                    ))}
+                    {draft.data.warnings.map((w, i) => (
+                      <li key={'w' + i} className="warn">
+                        {w}
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="btn-row">
+                    <button className="btn primary" disabled={busy} onClick={runMold}>
+                      Approva
+                    </button>
+                    <button onClick={discardDraft}>Torna a modificare</button>
+                  </div>
+                </div>
+              ) : (
+                <div className="btn-row">
+                  <button
+                    disabled={busy || building || ((ed.points.length < 2 || !!previewErr || !hasMoldDir) && !myQueue.length)}
+                    onClick={buildDraft}
+                    title="Calcola il taglio senza applicarlo: vedi i pezzi separati, poi Approva o torna a modificare"
+                  >
+                    {building ? 'Calcolo…' : 'Costruisci bozza'}
+                  </button>
+                  <button className="btn primary" disabled={busy || ((ed.points.length < 2 || !!previewErr || !hasMoldDir) && !myQueue.length)} onClick={runMold}>
+                    {myQueue.length ? `Taglia ${myQueue.length + (ed.closed && !previewErr ? 1 : 0)} contorni` : 'Esegui taglio a stampo'}
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+          {method === 'incise' && (
+          <>
           <label className="check small" title="La parte staccata ha il retro piatto (come un tappo) invece di una superficie curva che segue il contorno: ideale per perni e prolungamenti">
             <input type="checkbox" checked={flatBottom} onChange={(e) => setFlatBottom(e.target.checked)} /> fondo piatto (per incastri)
           </label>
@@ -215,8 +589,51 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
               Esegui taglio
             </button>
           </div>
+          </>
+          )}
           {error && <div className="verdict-box bad">{error}</div>}
         </>
+      )}
+      {moldResult && (
+        <div className="repair-result">
+          <h3>Risultato verificato</h3>
+          <div className="verdict-box ok">
+            {moldResult.data.open
+              ? `${moldResult.created.length} solidi chiusi (${moldResult.data.leftCount} da un lato della linea, ${moldResult.created.length - moldResult.data.leftCount} dall'altro).`
+              : moldResult.data.pieceCount > 1
+              ? `${moldResult.data.pieceCount} pezzi e parte principale: solidi chiusi e indipendenti. È selezionato il primo pezzo (gli incastri si fanno un pezzo alla volta).`
+              : 'Pezzo e parte principale: solidi chiusi e indipendenti. Il pezzo è selezionato.'}
+          </div>
+          <ul className="steps">
+            {moldResult.data.volumes.parts.map((v, i) => (
+              <li key={i}>
+                {moldResult.data.names[i]}: {fmt(v, 1)} mm³
+              </li>
+            ))}
+            {!moldResult.data.open && moldResult.data.volumes.removedByGap > 1e-6 && <li>Gioco sulle pareti: {fmt(moldResult.data.volumes.removedByGap, 2)} mm³ tolti dal pezzo</li>}
+            {moldResult.data.warnings.map((w, i) => (
+              <li key={'w' + i} className="warn">
+                {w}
+              </li>
+            ))}
+          </ul>
+          <div className="btn-row">
+            {!moldResult.data.open && (
+              <button
+                onClick={() => {
+                  // pezzo (il primo, se sono più di uno) + parte principale (l'ultima)
+                  const cr = moldResult.created;
+                  ctx.models.select(moldResult.data.open ? cr.slice(0, 2) : [cr[0], cr[cr.length - 1]]);
+                  sceneStore.setActiveTool('connectors');
+                }}
+                title="Apre lo strumento Incastri: i perni vanno sul fondo piatto della sede"
+              >
+                Crea incastri →
+              </button>
+            )}
+            <button onClick={() => setMoldResult(null)}>Chiudi rapporto</button>
+          </div>
+        </div>
       )}
       {result && (
         <div className="repair-result">

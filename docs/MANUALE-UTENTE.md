@@ -80,6 +80,11 @@ Il nome del progetto compare accanto al logo; il pallino **•** indica modifich
    - **Centra la bounding box sull'origine in X e Y**;
    - **Converti unità della geometria in mm** – per STL/OBJ importati con l'unità sbagliata.
 
+4. **Altezza di stampa**: scrivi l'altezza finale in mm (es. 100) e premi **Imposta altezza**: i componenti
+   selezionati vengono scalati insieme, in proporzione, e posati sul piano (anche le facce di taglio per gli incastri).
+5. **Vista esplosa**: con due o più parti selezionate, **Esplodi** le allontana della *Distanza* indicata: la
+   parte più grande resta ferma, i pezzi tagliati escono lungo la loro faccia di taglio, come se li sfilassi (puoi premerlo più volte); **Ricomponi** le rimette al loro posto. Si annulla con Ctrl/⌘ + Z.
+
 Le trasformazioni non modificano la geometria originale: **Posizione originale** riporta il componente com'era.
 
 ---
@@ -110,6 +115,11 @@ Accanto a ogni problema, **Ripara** applica la correzione specifica.
   **Correzione non-manifold**, **Chiusura buchi**.
 - *Gusci e booleane*: **Separa componenti** (un componente per ogni guscio), **Unisci gusci** (unione
   booleana dei gusci che si compenetrano; richiede gusci già chiusi), **Rimuovi gusci piccoli** (sotto la soglia % di volume).
+- **Semplificazione (meno triangoli)**: i modelli generati con l'IA hanno spesso milioni di triangoli (gli
+  slicer avvisano che sono lenti). Scegli un obiettivo (50% / 25% / 10%, *1 milione* per la resina,
+  *300 mila* per la FDM, oppure un numero) e premi **Semplifica**: la forma resta la stessa a occhio, il
+  rapporto indica lo scostamento in mm e il risultato viene verificato come solido chiuso. Meglio semplificare
+  **prima** di tagliare e colorare (i colori vengono riportati per vicinanza: controllali).
 - *Ultima risorsa*: **Ricostruzione volumetrica** ricalcola tutta la superficie alla *Risoluzione (mm)*
   indicata. Chiude qualunque modello ma **perde i dettagli più piccoli della risoluzione**.
 - **crea una copia riparata** lascia invariato il componente e aggiunge la copia.
@@ -171,7 +181,27 @@ taglio che non deve essere piana.
    **Riapri**, **Leviga** (addolcisce gli zig-zag), **Ricampiona** (punti equidistanti).
    **raggi X** mostra il percorso anche dietro il modello.
 5. **Salva percorso** per riusarlo (anche dopo aver riaperto il progetto): *Percorsi salvati* → Modifica / Elimina.
-6. Con il percorso chiuso: lascia attive **fondo piatto (per incastri)** e **verifica auto-intersezioni
+   **Adatta al bordo**: disegnato un cerchio attorno a un occhio, un naso o un bottone, il contorno si
+   aggancia da solo al **solco** o all'attaccatura attorno all'elemento; poi sistemi a mano i punti in
+   *Modifica*. Se non trova un bordo netto lo dice e lascia i punti dove sono. **Ruota ↺ / ↻** gira l'ellisse
+   di 15°, **Punti** sceglie quanti punti ha il contorno (più punti = più dettaglio da ritoccare).
+6. *Taglio* – metodo **Stampo (consigliato)**: il contorno viene estruso come una **formina per biscotti**
+   lungo la direzione da cui guardi il modello (anteprima arancione) e il pezzo viene staccato con bordo dritto
+   e **fondo piatto**, anche su modelli bitorzoluti. *Direzione*: **Usa la vista attuale** (gira prima la vista
+   come vuoi tagliare) oppure **Automatica** (perpendicolare al contorno). Regola **Profondità** (quanto
+   scende il fondo oltre il punto più profondo del contorno), **Svasatura %** (il fondo si restringe: il
+   pezzo si sfila meglio), **Smusso del fondo** e **Gioco** (il pezzo resta un po' più piccolo della sede, per
+   rimontarlo). Premi **Esegui taglio a stampo**, poi **Crea incastri →** per il perno sul fondo.
+   **Più pezzi in una volta** (es. i due occhi e la bocca): con il primo contorno pronto premi **Aggiungi un
+   altro contorno**: resta in arancione chiaro e disegni il successivo. Il pulsante diventa *Taglia N
+   contorni* e stacca tutto in un solo passo (un solo Annulla). **Togli i contorni da parte** li scarta.
+   **Costruisci bozza** calcola il taglio senza applicarlo: vedi i pezzi a colori, sfilati dalla sede, e la
+   parte principale grigia; gira la vista per controllare, poi **Approva** oppure **Torna a modificare**
+   (qualsiasi modifica al contorno o ai valori annulla la bozza).
+   Con una **linea aperta** (non chiusa) che attraversa tutto il modello, lo stampo divide il modello in due
+   lati lungo la linea, visto dalla vista attuale. Se il contorno, visto da quella direzione, si incrocia,
+   l'errore chiede di girare la vista.
+7. Metodo **Incisione** (quello delle versioni precedenti): con il percorso chiuso lascia attive **fondo piatto (per incastri)** e **verifica auto-intersezioni
    (consigliata)** ed **Esegui taglio**. Risultato: 2 solidi chiusi e indipendenti; la parte staccata viene
    selezionata. Con *fondo piatto* la parte staccata (occhio, bocca, naso…) ha il **retro piano**, come un
    tappo: un bordo dritto che scende dal contorno e una faccia piatta dove appoggiare perno o prolungamento.
@@ -200,7 +230,8 @@ Aggiunge perni e sedi sulle facce di taglio per riassemblare le parti stampate.
    **A · perno** e **B · sede** indicano quale parte è quale: stanno appena fuori dal pezzo, collegate a
    lui da una linea dello stesso colore, così non coprono mai i pezzi piccoli.
 2. *Tipo*:
-   - **Forma**: perno cilindrico, perno conico, perno rettangolare, personalizzato (poligono a N lati) oppure
+   - **Forma**: perno cilindrico, perno conico, perno rettangolare, **perno a D** (cilindro con un lato
+     piatto: il pezzo non può ruotare; *Rotazione* orienta il lato piatto), personalizzato (poligono a N lati) oppure
      **prolungamento del pezzo tagliato**: il pezzo staccato (es. l'occhio di un amigurumi) continua dentro
      l'altra parte con la **forma del suo contorno** sulla faccia di taglio, restringendosi verso la punta; la
      sede ha la stessa forma con il gioco. Il perno viene messo da solo sul pezzo più piccolo; regoli
@@ -229,7 +260,9 @@ Aggiunge perni e sedi sulle facce di taglio per riassemblare le parti stampate.
      un avviso chiede di ridurre altezza, radice o diametro;
    - **Aggiungi con clic** (B viene nascosta: clicca sulla faccia tagliata di A). Nell'elenco, *la sede esce
      dal pezzo* segnala le posizioni che verrebbero rifiutate;
-   - Asse: normale della faccia di taglio o personalizzato. Ogni posizione si può rimuovere; **Svuota** le toglie tutte.
+   - Asse: normale della faccia di taglio o personalizzato. Per ogni incastro: **Duplica** (aggiunge una copia
+     accanto, sulla faccia), **Sposta** (B viene nascosta: fai clic sul nuovo punto della faccia di A) e
+     **Rimuovi**; **Svuota** li toglie tutti.
 6. *Anteprima* e **Vista esplosa** per controllare; poi **Crea incastri**.
 
 Gli incastri non validi non vengono creati: sede che sfonda la parete, perno troppo vicino al bordo,

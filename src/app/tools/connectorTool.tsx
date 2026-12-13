@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ShapeUtils, BufferGeometry, CanvasTexture, Euler, Float32BufferAttribute, Group, Line, LineBasicMaterial, Matrix4, Mesh, MeshStandardMaterial, PerspectiveCamera, Quaternion, Sprite, SpriteMaterial, Vector2, Vector3 } from 'three';
-import { connectorFrame, extensionProfile, footprintRadius, taperScale, validateParams, type ConnectorParams, type ConnectorPlacement } from '../../engine/connectors';
+import { connectorFrame, DKEY_CUT, extensionProfile, footprintRadius, taperScale, validateParams, type ConnectorParams, type ConnectorPlacement } from '../../engine/connectors';
 import { autoLayout, clearanceAt } from '../../engine/connectorPlacement';
 import { makeFitTest } from './connectorFit';
 import type { Vec3 } from '../../engine/types';
@@ -90,7 +90,9 @@ function profileGeometry(p: ConnectorParams, grow: number, z0: number, z1: numbe
       return [[hx, hy], [-hx, hy], [-hx, -hy], [hx, -hy]];
     }
     const r = p.shape === 'cone' ? p.diameter / 2 + ((p.tipDiameter - p.diameter) / 2) * ((z + p.baseDepth) / (p.baseDepth + p.height)) + grow : (p.diameter / 2) * k + grow;
-    return Array.from({ length: n }, (_, i) => [r * Math.cos((2 * Math.PI * i) / n), r * Math.sin((2 * Math.PI * i) / n)] as [number, number]);
+    // perno a D: i punti oltre il lato piatto vengono riportati sul piatto
+    const flat = p.shape === 'dkey' ? r - DKEY_CUT * (p.diameter / 2) * k : Infinity;
+    return Array.from({ length: n }, (_, i) => [Math.min(flat, r * Math.cos((2 * Math.PI * i) / n)), r * Math.sin((2 * Math.PI * i) / n)] as [number, number]);
   };
   const pos: number[] = [];
   const tri = (a: number[], b: number[], c: number[]) => pos.push(...a, ...b, ...c);
@@ -366,6 +368,10 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
   const [edge, setEdge] = useState(1);
   const [faceIdx, setFaceIdx] = useState(0);
   const [placements, setPlacements] = useState<ConnectorPlacement[]>([]);
+  /** incastro da spostare con un clic sulla faccia (indice), null = nessuno */
+  const [moveIdx, setMoveIdx] = useState<number | null>(null);
+  const moveRef = useRef<number | null>(null);
+  moveRef.current = moveIdx;
   const [axisMode, setAxisMode] = useState<'face' | 'custom'>('face');
   const [tilt, setTilt] = useState({ tilt: 0, az: 0 });
   const [clickMode, setClickMode] = useState(false);
@@ -515,7 +521,7 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
 
   // maniglie: trascinandole si allarga o restringe la sezione dei perni in tempo reale
   useEffect(() => {
-    if (clickMode || !P) return;
+    if (clickMode || moveIdx !== null || !P) return;
     const el = () => ctx.viewer.renderer.domElement;
     const frameWorld = (i: number) => {
       const oa = ctx.viewer.getComponentObjects(P.id);
@@ -590,11 +596,12 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
       el().style.cursor = '';
       setActiveHandle(null);
     };
-  }, [clickMode, ctx, P?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [clickMode, moveIdx, ctx, P?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // click sulla faccia di taglio della parte col perno (con l'altra nascosta) per aggiungere un incastro
+  const picking = clickMode || moveIdx !== null;
   useEffect(() => {
-    if (!clickMode || !P || !face || !axis) return;
+    if (!picking || !P || !face || !axis) return;
     const ob = S ? ctx.viewer.getComponentObjects(S.id) : null;
     if (ob) ob.group.visible = false;
     ctx.viewer.setToolMouse(true);
@@ -611,7 +618,11 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
           else setMsg(null);
           const f = fitTestFor();
           if (f && !f(p, axis)) setMsg('In questo punto la sede o la radice del perno escono dal pezzo (parete sottile o superficie curva): scegli un punto più interno o riduci altezza/diametro.');
-          setPlacements((ps) => [...ps, { point: p, axis }]);
+          const mi = moveRef.current;
+          if (mi !== null) {
+            setPlacements((ps) => ps.map((x, j) => (j === mi ? { ...x, point: p } : x)));
+            setMoveIdx(null);
+          } else setPlacements((ps) => [...ps, { point: p, axis }]);
         }
         return true;
       },
@@ -621,7 +632,7 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
       ctx.viewer.setToolMouse(false);
       if (ob) ob.group.visible = true;
     };
-  }, [clickMode, ctx, P?.id, S?.id, face?.key, axis?.join()]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [picking, ctx, P?.id, S?.id, face?.key, axis?.join()]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // coppia cambiata o persa (selezione diversa): via le anteprime e ripristino del viewer
   useEffect(() => {
@@ -646,6 +657,33 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
   if (!faces.length) return <p className="hint">Le due parti selezionate non condividono una faccia di taglio. Seleziona due parti ottenute dallo stesso taglio (planare o lungo la superficie).</p>;
 
   const set = <K extends keyof ConnectorParams>(k: K, v: ConnectorParams[K]) => setParams((p) => ({ ...p, [k]: v }));
+  /** copia dell'incastro i accanto all'originale (a 2 ingombri + 1 mm), nella prima direzione libera sulla faccia */
+  const duplicate = (i: number) => {
+    const pl = placements[i];
+    if (!pl || !face) return;
+    const a = new Vector3(...pl.axis).normalize();
+    const u = new Vector3().crossVectors(a, Math.abs(a.z) < 0.9 ? new Vector3(0, 0, 1) : new Vector3(1, 0, 0)).normalize();
+    const v = new Vector3().crossVectors(a, u);
+    const step = 2 * footprintRadius(params) + 1;
+    const need = edge + footprintRadius(params);
+    const fit = fitTestFor();
+    let best: { p: Vec3; score: number } | null = null;
+    for (let k = 0; k < 8; k++) {
+      const t = (k * Math.PI) / 4;
+      const q = new Vector3(...pl.point).addScaledVector(u, step * Math.cos(t)).addScaledVector(v, step * Math.sin(t));
+      const p: Vec3 = [q.x, q.y, q.z];
+      const clr = clearanceAt(face, pl.axis, p);
+      if (clr <= 0) continue;
+      // preferenza: dentro il bordo richiesto, sede che non esce, lontano dagli altri incastri
+      const far = Math.min(...placements.map((o) => Math.hypot(o.point[0] - p[0], o.point[1] - p[1], o.point[2] - p[2])));
+      const score = (clr >= need ? 2 : 0) + (!fit || fit(p, pl.axis) ? 4 : 0) + Math.min(1, far / step);
+      if (!best || score > best.score) best = { p, score };
+    }
+    if (!best) return setMsg('Non c\'è spazio sulla faccia accanto a questo incastro: usa "Sposta" o riduci le dimensioni.');
+    setMsg(best.score < 6 ? 'Copia aggiunta, ma vicino al bordo o in un punto dove la sede esce: controllala e usa "Sposta" se serve.' : null);
+    const p = best.p;
+    setPlacements((ps) => [...ps.slice(0, i + 1), { ...pl, point: p }, ...ps.slice(i + 1)]);
+  };
   const apply = async () => {
     if (!P || !S) return;
     setResult(null);
@@ -717,6 +755,7 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
           <option value="cylinder">perno cilindrico</option>
           <option value="cone">perno conico</option>
           <option value="rect">perno rettangolare</option>
+          <option value="dkey">perno a D (non ruota)</option>
           <option value="polygon">personalizzato (poligono)</option>
           <option value="extension">prolungamento del pezzo tagliato</option>
         </select>
@@ -782,7 +821,7 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
             )}
           </>
         )}
-        {(params.shape === 'rect' || params.shape === 'polygon') && num('Rotazione (°)', 'rotation', 15, -360)}
+        {(params.shape === 'rect' || params.shape === 'polygon' || params.shape === 'dkey') && num('Rotazione (°)', 'rotation', 15, -360)}
       </div>
       {!isExt && <p className="hint">Trascina le maniglie arancioni sui perni per allargarli o restringerli.</p>}
       <h3>Tolleranze (mm)</h3>
@@ -850,7 +889,13 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
             #{i + 1} · {pl.point.map((v) => fmt(v, 1)).join(', ')} · bordo {fmt(face ? clearanceAt(face, pl.axis, pl.point) : 0)} mm
             {outside[i] && <span className="warn"> · la sede esce dal pezzo: spostalo o riduci le dimensioni</span>}
           </span>
-          <button className="btn" onClick={() => setPlacements((ps) => ps.filter((_, j) => j !== i))}>
+          <button className="btn" onClick={() => duplicate(i)} title="Aggiunge una copia accanto, sulla faccia di taglio">
+            Duplica
+          </button>
+          <button className={moveIdx === i ? 'btn on-btn' : 'btn'} onClick={() => setMoveIdx(moveIdx === i ? null : i)} title={`Fai clic sulla faccia tagliata di ${pinL} dove vuoi spostarlo`}>
+            {moveIdx === i ? 'Clic sulla faccia…' : 'Sposta'}
+          </button>
+          <button className="btn" onClick={() => { setMoveIdx(null); setPlacements((ps) => ps.filter((_, j) => j !== i)); }}>
             Rimuovi
           </button>
         </div>

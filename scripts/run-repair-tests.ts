@@ -239,4 +239,16 @@ await T.step('ricostruzione volumetrica (ultima risorsa) di una mesh bucata', as
   writeFileSync(resolve(dir, 'humanoids-overlapping.stl'), Buffer.from(writeBinarySTL(merge(hum, shifted, cube(0.5, [80, 0, 0])))));
 }
 
+await T.step('1.9.0 – semplificazione: un quarto dei triangoli, solido chiuso, volume e forma conservati', async () => {
+  const tri0 = hum.indices.length / 3;
+  const { out, data } = await repair(hum, 'simplify', { targetTriangles: Math.round(tri0 / 4) });
+  const g = out.geometries[0];
+  const tri1 = g.mesh.indices.length / 3;
+  assert(tri1 <= tri0 * 0.3 && tri1 >= tri0 * 0.15, `triangoli ${tri1} da ${tri0}`);
+  assert(solid(data.after[0]), 'non è un solido valido');
+  const dv = Math.abs(data.after[0].topology.signedVolume - refVol) / refVol;
+  assert(dv < 0.01, `volume cambiato del ${(dv * 100).toFixed(2)}%`);
+  return `${tri0} → ${tri1} triangoli, volume ${(dv * 100).toFixed(3)}% · ${data.steps[0].detail}`;
+});
+
 T.finish('repair-results.json');

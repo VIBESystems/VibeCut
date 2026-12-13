@@ -16,7 +16,8 @@ import type { IndexedMesh, Vec3 } from './types';
  * Smussi: in punta al perno e all'imbocco delle sedi (invito).
  * Le tolleranze sono sempre quelle impostate dall'utente: nessun valore imposto.
  */
-export type ConnectorShape = 'cylinder' | 'cone' | 'rect' | 'polygon' | 'extension';
+/** 'dkey' (1.9.0): cilindro con un lato piatto (sezione a D), non ruota nella sede. */
+export type ConnectorShape = 'cylinder' | 'cone' | 'rect' | 'polygon' | 'extension' | 'dkey';
 export type ConnectorMode = 'malefemale' | 'dowel';
 
 export interface ConnectorParams {
@@ -171,6 +172,9 @@ export function connectorFrame(pl: ConnectorPlacement, rotationDeg: number): Mat
   return new Matrix4().compose(new Vector3(...pl.point), q.multiply(qr), new Vector3(1, 1, 1));
 }
 
+/** Profondità del lato piatto del perno a D, in frazione del raggio. */
+export const DKEY_CUT = 0.5;
+
 /**
  * Solido del perno o della sede nel sistema locale: sezione `grow` più grande
  * della nominale, da z0 a z1, smusso in punta (z1) e/o alla base (z0).
@@ -200,6 +204,18 @@ function profileSolid(w: ManifoldWasm, p: ConnectorParams, grow: number, z0: num
       const cs = w.CrossSection.square([Wa, Da], true);
       const ex = Man.extrude(cs, zb - za, 0, 0, [Wb / Wa, Db / Da]) as M;
       cs.delete();
+      parts.push(ex.translate([0, 0, za]));
+      ex.delete();
+    } else if (p.shape === 'dkey') {
+      // sezione a D: cerchio tagliato da un lato piatto a metà raggio (nominale) dal bordo; il
+      // gioco sposta anche il piatto (gioco costante). Estrusione con scala per la rastremazione.
+      const Ra = rAt(za) - sa, Rb = rAt(zb) - sb;
+      const flatA = Ra - DKEY_CUT * (p.diameter / 2) * taperScale(p, za);
+      const circ = w.CrossSection.circle(Ra, segs);
+      const box = w.CrossSection.square([2 * Ra, 4 * Ra], true).translate([flatA - Ra, 0]);
+      const cs = circ.intersect(box);
+      const ex = Man.extrude(cs, zb - za, 0, 0, [Rb / Ra, Rb / Ra]) as M;
+      [circ, box, cs].forEach((x: { delete(): void }) => x.delete());
       parts.push(ex.translate([0, 0, za]));
       ex.delete();
     } else {
