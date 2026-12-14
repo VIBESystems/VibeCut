@@ -15,6 +15,8 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+## [1.9.1] – 2026-12-14
+
 ### Modificato
 - Taglio a stampo: la sezione **Zone da tagliare** è ora in cima al pannello. Segni più zone con **+ Aggiungi zona**, le vedi in elenco, puoi **modificarle o eliminarle una per una**, e **Costruisci bozza** le mostra tutte insieme prima di tagliare. Le zone restano anche cambiando strumento.
 - Taglio lungo la superficie: punti e maniglie del contorno hanno una dimensione fissa sullo schermo, così avvicinandosi non coprono più la zona da tagliare. Frecce e anelli di Trasforma e del taglio planare più piccoli.
