@@ -155,7 +155,7 @@ export class SceneViewer {
     this.controls.mouseButtons = { LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.PAN };
 
     this.transformControls = new TransformControls(this.camera, this.renderer.domElement);
-    this.transformControls.setSize(0.9);
+    this.transformControls.setSize(0.6);
     this.transformControls.addEventListener('dragging-changed', (e) => {
       this.controls.enabled = !(e as unknown as { value: boolean }).value;
     });

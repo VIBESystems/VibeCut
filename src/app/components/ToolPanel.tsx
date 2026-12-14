@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { useServices } from '../AppContext';
 import { sceneStore, useScene } from '../store/sceneStore';
 import { getTool, getTools } from '../tools/registry';
+import { ErrorBoundary } from './ErrorBoundary';
 
 export function ToolPanel() {
   const svc = useServices();
@@ -35,7 +36,11 @@ export function ToolPanel() {
           ))}
         </div>
         {tool && <p className="hint">{tool.hint}</p>}
-        {tool?.Panel && ctx && <tool.Panel key={tool.id} ctx={ctx} />}
+        {tool?.Panel && ctx && (
+          <ErrorBoundary resetKey={tool.id}>
+            <tool.Panel key={tool.id} ctx={ctx} />
+          </ErrorBoundary>
+        )}
       </section>
 
       <section className="panel-section">

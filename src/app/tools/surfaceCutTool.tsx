@@ -10,7 +10,7 @@ import { IconSurfaceCut } from '../components/icons';
 import { NumberField } from '../components/NumberField';
 import { newId, sceneStore, useScene } from '../store/sceneStore';
 import { registerTool, type ToolContext } from './registry';
-import type { ContourLevel } from '../../path/pathShapes';
+import type { ContourLevel, PathShape } from '../../path/pathShapes';
 import { SurfacePathEditor, type EditMode } from './surfacePathEditor';
 
 /** Percorso salvato nel documento (doc.extras.surfacePaths). */
@@ -23,6 +23,22 @@ export interface SavedPath {
 }
 
 let editor: SurfacePathEditor | null = null;
+
+/** Zona pronta da tagliare insieme alle altre (contorno chiuso + parametri dello stampo). */
+interface Zone {
+  id: string;
+  componentId: string;
+  /** il contorno vale solo per questa versione della geometria */
+  geometryId: string;
+  params: MoldCutParams;
+  /** stato dell'editor e direzione fissata, per poterla modificare di nuovo */
+  points: SurfacePoint[];
+  shape: PathShape | null;
+  projDir: Vec3 | null;
+  customDir: Vec3 | null;
+}
+/** le zone restano anche cambiando strumento */
+let keptZones: Zone[] = [];
 
 /** Strumento "Taglio lungo la superficie" (Fase 5). */
 function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
@@ -51,8 +67,11 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
   /** bozza: taglio calcolato ma non applicato (Approva / Torna a modificare) */
   const [draft, setDraft] = useState<{ componentId: string; sig: string; data: MoldCutData } | null>(null);
   const [building, setBuilding] = useState(false);
-  /** contorni già pronti da tagliare insieme al corrente (stesso componente) */
-  const [queued, setQueued] = useState<{ componentId: string; params: MoldCutParams }[]>([]);
+  /** zone già pronte da tagliare insieme a quella corrente (stesso componente) */
+  const [queued, setQueued] = useState<Zone[]>(keptZones);
+  useEffect(() => {
+    keptZones = queued;
+  }, [queued]);
   const [error, setError] = useState<string | null>(null);
   const c = selection.length === 1 ? components.find((x) => x.id === selection[0]) : undefined;
 
@@ -138,7 +157,7 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
   }, [ctx, ed, c?.id, c?.geometryId, method, mold, customDir, rev, viewRev, !!draft]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // anteprima dei contorni messi da parte (stesso stampo, più chiaro)
-  const myQueue = queued.filter((q) => q.componentId === c?.id);
+  const myQueue = queued.filter((q) => q.componentId === c?.id && q.geometryId === c?.geometryId);
   useEffect(() => {
     const id = c?.id;
     if (!id) return;
@@ -191,8 +210,6 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
     [ctx, ed],
   );
 
-  if (!c && !result && !moldResult) return <p className="hint">Seleziona un solo componente su cui disegnare il percorso.</p>;
-
   const savePath = () => {
     if (!c || ed.points.length < 2) return;
     const name = `Percorso ${saved.filter((p) => p.componentId === c.id).length + 1}`;
@@ -208,18 +225,36 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
     if (!dir || previewErr || ed.points.length < 2) return null;
     return { outline: ed.getDense().map((p) => p.position), open: !ed.closed, direction: dir, ...mold };
   };
-  const queueCurrent = () => {
+  /** la zona corrente, se è un contorno chiuso pronto per il taglio */
+  const currentZone = (): Zone | null => {
     const p = currentParams();
-    if (!c || !p || p.open) return;
-    setQueued((q) => [...q, { componentId: c.id, params: p }]);
+    if (!c || !p || p.open) return null;
+    return { id: newId('z'), componentId: c.id, geometryId: c.geometryId, params: p, points: ed.points, shape: ed.shape, projDir: ed.projDir, customDir };
+  };
+  /** riporta una zona nell'editor; quella in corso, se pronta, prende il suo posto nell'elenco */
+  const editZone = (z: Zone) => {
+    const cur = currentZone();
+    setQueued((q) => q.flatMap((x) => (x.id !== z.id ? [x] : cur ? [cur] : [])));
+    ed.load(z);
+    const { depth, taper, bevel, gap } = z.params;
+    setMold({ depth, taper, bevel, gap });
+    setCustomDir(z.customDir);
+    setRimInfo(null);
+    if (ed.mode !== 'edit') ed.setMode(z.shape ? 'navigate' : 'edit');
+  };
+  const queueCurrent = () => {
+    const z = currentZone();
+    if (!z) return;
+    setQueued((q) => [...q, z]);
     ed.clear();
+    if (ed.mode === 'navigate' || ed.mode === 'edit') ed.setMode('draw');
     setCustomDir(null);
     setRimInfo(null);
   };
   /** contorni da tagliare (in coda + corrente) oppure un messaggio d'errore */
   const moldList = (): MoldCutParams[] | string => {
     const cur = currentParams();
-    if (myQueue.length && cur?.open) return 'Con più contorni servono solo contorni chiusi: chiudi il percorso o cancellalo.';
+    if (myQueue.length && cur?.open) return 'Con più zone servono solo contorni chiusi: chiudi il percorso in corso o cancellalo.';
     return [...myQueue.map((q) => q.params), ...(cur && (!cur.open || !myQueue.length) ? [cur] : [])];
   };
   /** firma dei parametri: se cambia, la bozza non è più valida */
@@ -298,6 +333,7 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
       setDraft({ componentId: c.id, sig: draftSig(), data: d });
     } catch (e) {
       setError((e as Error).message);
+      sceneStore.notify('error', `Bozza del taglio: ${(e as Error).message}`);
     } finally {
       setBuilding(false);
     }
@@ -335,6 +371,11 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
     } else setError(ctx.models.lastError);
   };
 
+  // dopo tutte le dichiarazioni: gli effetti (anche allo smontaggio) usano hideDraft, discardDraft e
+  // draftSig, che con un return anticipato resterebbero non inizializzate (crash dell'app nella 1.9.0)
+  if (!c && !result && !moldResult) return <p className="hint">Seleziona un solo componente su cui disegnare il percorso.</p>;
+
+  const canCut = !busy && !building && ((ed.points.length >= 2 && !previewErr && hasMoldDir) || myQueue.length > 0);
   const mine = c ? saved.filter((p) => p.componentId === c.id) : [];
   const modes: [EditMode, string][] = [
     ['navigate', 'Naviga'],
@@ -360,6 +401,69 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
             {ed.mode === 'circle' && 'Click sul centro (es. un occhio) e trascina per il raggio: contorno liscio anche su superfici irregolari. Poi trascina la maniglia bianca al centro per spostarlo e quella arancione sul bordo per allargarlo o restringerlo. '}
             {ed.mode !== 'navigate' ? 'Tasto destro = ruota (Shift+destro = sposta) per raggiungere le zone nascoste.' : 'Sinistro = ruota, destro = sposta.'}
           </p>
+          {method === 'mold' && (
+            <div className="zones">
+              <h3>Zone da tagliare</h3>
+              {myQueue.length === 0 && !ed.points.length && (
+                <p className="hint">Puoi segnare più zone (es. i due occhi e la bocca) e tagliarle insieme: disegna un contorno chiuso, premi <b>Aggiungi zona</b>, disegna il successivo. Con <b>Costruisci bozza</b> vedi i pezzi prima di tagliare.</p>
+              )}
+              {myQueue.map((z, i) => (
+                <div key={z.id} className="saved-path">
+                  <span>
+                    Zona {i + 1} · profondità {fmt(z.params.depth, 2)} mm
+                  </span>
+                  <button className="btn" onClick={() => editZone(z)} title="Riporta questa zona nell'editor (una zona in corso già pronta viene messa nell'elenco)">
+                    Modifica
+                  </button>
+                  <button className="btn" onClick={() => setQueued((q) => q.filter((x) => x.id !== z.id))}>
+                    Elimina
+                  </button>
+                </div>
+              ))}
+              {ed.points.length > 0 && (
+                <div className="info-line">
+                  Zona {myQueue.length + 1} (in corso):{' '}
+                  {!ed.closed ? <b className="warn">aperta, chiudi il contorno per aggiungerla</b> : previewErr ? <b className="warn">{previewErr}</b> : <b className="ok">pronta</b>}
+                </div>
+              )}
+              <div className="btn-row">
+                <button disabled={busy || building || !ed.closed || !!previewErr || !hasMoldDir} onClick={queueCurrent} title="Mette questa zona nell'elenco e ne inizi un'altra: un solo taglio stacca tutti i pezzi">
+                  + Aggiungi zona
+                </button>
+                <button disabled={!canCut || !!draft} onClick={buildDraft} title="Calcola il taglio di tutte le zone senza applicarlo: vedi i pezzi separati, poi Approva o torna a modificare">
+                  {building ? 'Calcolo…' : 'Costruisci bozza'}
+                </button>
+              </div>
+              {draft && draft.componentId === c.id && (
+                <div className="repair-result">
+                  <h3>Bozza (non ancora applicata)</h3>
+                  <div className="verdict-box unk">
+                    {draft.data.open
+                      ? `${draft.data.names.length} parti: ${draft.data.leftCount} da un lato della linea, ${draft.data.names.length - draft.data.leftCount} dall'altro, allontanate per vederle.`
+                      : `${draft.data.pieceCount} ${draft.data.pieceCount === 1 ? 'pezzo' : 'pezzi'} (a colori, sfilati dalla sede) e la parte principale (grigia). Gira la vista per controllare.`}
+                  </div>
+                  <ul className="steps">
+                    {draft.data.names.map((n, i) => (
+                      <li key={i}>
+                        {n}: {fmt(draft.data.volumes.parts[i] ?? 0, 1)} mm³
+                      </li>
+                    ))}
+                    {draft.data.warnings.map((w, i) => (
+                      <li key={'w' + i} className="warn">
+                        {w}
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="btn-row">
+                    <button className="btn primary" disabled={busy} onClick={runMold}>
+                      Approva
+                    </button>
+                    <button onClick={discardDraft}>Torna a modificare</button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
           <label className="check small">
             <input type="checkbox" checked={xray} onChange={(e) => setXray(e.target.checked)} /> raggi X (vedi il percorso dietro il modello)
           </label>
@@ -518,47 +622,12 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
                 {ed.closed && 'Profondità: oltre il punto più profondo del contorno. Svasatura: il pezzo si restringe verso il fondo (entra più facilmente). Gioco: spazio sulle pareti tra pezzo e sede (FDM 0,15–0,3; resina 0,05–0,15). Le impostazioni restano per il taglio successivo (es. il secondo occhio).'}
               </p>
               {previewErr && <div className="verdict-box bad">{previewErr}</div>}
-              {myQueue.length > 0 && (
-                <p className="hint">
-                  <b>{myQueue.length}</b> {myQueue.length === 1 ? 'contorno messo da parte' : 'contorni messi da parte'} (arancione chiaro): verranno tagliati insieme a quello corrente, in un solo passo.
-                </p>
-              )}
-              <div className="btn-row">
-                <button
-                  disabled={busy || !ed.closed || !!previewErr || !hasMoldDir}
-                  onClick={queueCurrent}
-                  title="Mette da parte questo contorno e ne fai un altro (es. il secondo occhio, la bocca): poi un solo taglio stacca tutti i pezzi"
-                >
-                  Aggiungi un altro contorno
-                </button>
-                {myQueue.length > 0 && <button onClick={() => setQueued((q) => q.filter((x) => x.componentId !== c?.id))}>Togli i contorni da parte</button>}
-              </div>
               {draft && draft.componentId === c?.id ? (
-                <div className="repair-result">
-                  <h3>Bozza (non ancora applicata)</h3>
-                  <div className="verdict-box unk">
-                    {draft.data.open
-                      ? `${draft.data.names.length} parti: ${draft.data.leftCount} da un lato della linea, ${draft.data.names.length - draft.data.leftCount} dall'altro, allontanate per vederle.`
-                      : `${draft.data.pieceCount} ${draft.data.pieceCount === 1 ? 'pezzo' : 'pezzi'} (a colori, sfilati dalla sede) e la parte principale (grigia). Gira la vista per controllare.`}
-                  </div>
-                  <ul className="steps">
-                    {draft.data.names.map((n, i) => (
-                      <li key={i}>
-                        {n}: {fmt(draft.data.volumes.parts[i] ?? 0, 1)} mm³
-                      </li>
-                    ))}
-                    {draft.data.warnings.map((w, i) => (
-                      <li key={'w' + i} className="warn">
-                        {w}
-                      </li>
-                    ))}
-                  </ul>
-                  <div className="btn-row">
-                    <button className="btn primary" disabled={busy} onClick={runMold}>
-                      Approva
-                    </button>
-                    <button onClick={discardDraft}>Torna a modificare</button>
-                  </div>
+                <div className="btn-row">
+                  <button className="btn primary" disabled={busy} onClick={runMold}>
+                    Approva la bozza
+                  </button>
+                  <button onClick={discardDraft}>Torna a modificare</button>
                 </div>
               ) : (
                 <div className="btn-row">
@@ -570,7 +639,7 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
                     {building ? 'Calcolo…' : 'Costruisci bozza'}
                   </button>
                   <button className="btn primary" disabled={busy || ((ed.points.length < 2 || !!previewErr || !hasMoldDir) && !myQueue.length)} onClick={runMold}>
-                    {myQueue.length ? `Taglia ${myQueue.length + (ed.closed && !previewErr ? 1 : 0)} contorni` : 'Esegui taglio a stampo'}
+                    {myQueue.length ? `Taglia ${myQueue.length + (ed.closed && !previewErr ? 1 : 0)} zone` : 'Esegui taglio a stampo'}
                   </button>
                 </div>
               )}

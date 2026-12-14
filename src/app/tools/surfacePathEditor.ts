@@ -3,12 +3,11 @@ import {
   BufferGeometry,
   Color,
   Group,
-  InstancedMesh,
   Line,
   LineBasicMaterial,
-  Matrix4,
-  MeshBasicMaterial,
-  SphereGeometry,
+  CanvasTexture,
+  Points,
+  PointsMaterial,
   Vector2,
   Vector3,
 } from 'three';
@@ -124,7 +123,7 @@ export class SurfacePathEditor {
   setMode(m: EditMode) {
     this.mode = m;
     this.viewer.setToolMouse(m !== 'navigate');
-    this.onChange?.();
+    this.update(); // la dimensione dei punti dipende dalla modalità (avvisa anche onChange)
   }
 
   // ---------------------------------------------------------------- cronologia locale
@@ -170,6 +169,15 @@ export class SurfacePathEditor {
     this.snapshot();
     this.points = this.reproject(points);
     this.closed = closed;
+    this.update();
+  }
+  /** Riporta nell'editor un contorno chiuso già pronto, con la sua forma e direzione di proiezione. */
+  load(s: { points: SurfacePoint[]; shape: PathShape | null; projDir: Vec3 | null }) {
+    this.snapshot();
+    this.points = s.points;
+    this.closed = true;
+    this.shape = s.shape;
+    this.projDir = s.projDir;
     this.update();
   }
   clear() {
@@ -523,34 +531,48 @@ export class SurfacePathEditor {
       }
       // forma geometrica: niente marcatori dei punti (si regola con larghezza/altezza), solo la linea
       if (this.points.length && !this.shape) {
-        const r = this.radius * 0.011;
-        const markers = new InstancedMesh(new SphereGeometry(r, 10, 8), new MeshBasicMaterial({ depthTest: false, transparent: true }), this.points.length);
-        markers.renderOrder = 16;
-        const m = new Matrix4();
-        this.points.forEach((p, i) => {
-          markers.setMatrixAt(i, m.makeTranslation(p.position[0], p.position[1], p.position[2]));
-          markers.setColorAt(i, new Color(i === 0 ? 0x4cff9a : 0xffffff));
-        });
-        group.add(markers);
+        // in Modifica i punti si afferrano: più grandi; altrimenti bastano puntini lungo la linea
+        const first = this.points[0].position;
+        const rest = this.points.slice(1).map((p) => p.position);
+        if (rest.length) group.add(dots(rest, rest.map(() => 0xffffff), this.mode === 'edit' ? 8 : 4, 16));
+        group.add(dots([first], [0x4cff9a], this.closed && this.mode !== 'edit' ? 4 : 10, 17));
       }
     }
     // maniglie della forma: centro (sposta) e bordo (allarga/restringe)
     const hs = this.shapeHandles();
     if (hs) {
-      const r = this.radius * 0.014;
-      const hm = new InstancedMesh(new SphereGeometry(r, 12, 10), new MeshBasicMaterial({ depthTest: false, transparent: true }), 2);
-      hm.renderOrder = 17;
-      const m = new Matrix4();
       const active = this.shapeDrag ?? this.shapeHover;
-      hm.setMatrixAt(0, m.makeTranslation(...hs.move));
-      hm.setColorAt(0, new Color(active === 'move' ? 0xffd27a : 0xffffff));
-      hm.setMatrixAt(1, m.makeTranslation(...hs.size));
-      hm.setColorAt(1, new Color(active === 'size' ? 0xffd27a : 0xff9a1a));
-      group.add(hm);
+      group.add(dots([hs.move, hs.size], [active === 'move' ? 0xffd27a : 0xffffff, active === 'size' ? 0xffd27a : 0xff9a1a], 12, 17));
     }
     this.viewer.setComponentOverlay(this.componentId, 'path', group);
     this.onChange?.();
   }
+}
+
+let dotTexture: CanvasTexture | null = null;
+/** Dischetto con bordo scuro, condiviso da tutti i punti (mai rilasciato). */
+function getDotTexture() {
+  if (dotTexture) return dotTexture;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 64;
+  const g = cv.getContext('2d')!;
+  g.arc(32, 32, 27, 0, 2 * Math.PI);
+  g.fillStyle = '#fff';
+  g.fill();
+  g.lineWidth = 8;
+  g.strokeStyle = '#14171c';
+  g.stroke();
+  return (dotTexture = new CanvasTexture(cv));
+}
+
+/** Punti con dimensione fissa sullo schermo (`px`): non coprono la zona quando ci si avvicina. */
+function dots(positions: Vec3[], colors: number[], px: number, renderOrder: number) {
+  const geo = new BufferGeometry();
+  geo.setAttribute('position', new BufferAttribute(new Float32Array(positions.flat()), 3));
+  geo.setAttribute('color', new BufferAttribute(new Float32Array(colors.flatMap((c) => new Color(c).toArray())), 3));
+  const p = new Points(geo, new PointsMaterial({ size: px, sizeAttenuation: false, map: getDotTexture(), vertexColors: true, transparent: true, alphaTest: 0.1, depthTest: false, depthWrite: false }));
+  p.renderOrder = renderOrder;
+  return p;
 }
 
 function dist(a: Vec3, b: Vec3) {

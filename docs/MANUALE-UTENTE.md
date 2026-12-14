@@ -192,9 +192,10 @@ taglio che non deve essere piana.
    scende il fondo oltre il punto più profondo del contorno), **Svasatura %** (il fondo si restringe: il
    pezzo si sfila meglio), **Smusso del fondo** e **Gioco** (il pezzo resta un po' più piccolo della sede, per
    rimontarlo). Premi **Esegui taglio a stampo**, poi **Crea incastri →** per il perno sul fondo.
-   **Più pezzi in una volta** (es. i due occhi e la bocca): con il primo contorno pronto premi **Aggiungi un
-   altro contorno**: resta in arancione chiaro e disegni il successivo. Il pulsante diventa *Taglia N
-   contorni* e stacca tutto in un solo passo (un solo Annulla). **Togli i contorni da parte** li scarta.
+   **Più pezzi in una volta** (es. i due occhi e la bocca): nella sezione **Zone da tagliare**, in alto nel
+   pannello, con il primo contorno chiuso premi **+ Aggiungi zona**: resta in arancione chiaro e disegni il
+   successivo. Ogni zona dell'elenco si può riprendere con **Modifica** o togliere con **Elimina**. Il pulsante
+   diventa *Taglia N zone* e stacca tutto in un solo passo (un solo Annulla).
    **Costruisci bozza** calcola il taglio senza applicarlo: vedi i pezzi a colori, sfilati dalla sede, e la
    parte principale grigia; gira la vista per controllare, poi **Approva** oppure **Torna a modificare**
    (qualsiasi modifica al contorno o ai valori annulla la bozza).

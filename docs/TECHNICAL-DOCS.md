@@ -4,6 +4,7 @@
 
 | Data | Versione | Modifica |
 |---|---|---|
+| 2026-12-14 | 1.9.1 | Taglio a stampo: zone (`Zone` in `surfaceCutTool.tsx`, modificabili con `SurfacePathEditor.load`, legate a `geometryId`); punti e maniglie del percorso come `Points` a dimensione fissa in pixel; `ErrorBoundary` attorno al pannello degli strumenti; nessun `return` prima delle funzioni usate dagli effetti di pulizia. |
 | 2026-12-13 | 1.9.0 (non rilasciata) | Taglio a stampo: nuovo modulo `src/engine/moldCut.ts` (prisma/loft del contorno lungo la direzione di vista, booleane Manifold, linea aperta) e operazione `moldCut` (`src/model/moldCutOps.ts`, `more` = altri contorni chiusi in sequenza, `cutFaces`/`pieceCount`), `ModelService.moldCut(..., more)`, bozza con `previewOperation` (overlay `moldDraft`, coda `moldQueue`); incastri: `duplicate()` e spostamento con clic (`moveIdx`); `snapToRim`, `rotateShape`, `autoPointCount` in `pathShapes.ts`; `SurfacePathEditor.snapToRim/rotateShape/setShapeCount/contourNormal`; `ModelService.setPrintHeight/explode/collapse` (`meta.explodeOffset`); riparazione `simplify` (dipendenza **meshoptimizer** 1.3.0, MIT); incastri `shape: 'dkey'` (`DKEY_CUT`); `GEOMETRY-ENGINE.md` (1.9.0); manuale cap. 4, 5, 7, 8; test `test:moldcut`. |
 | 2026-12-12 | 1.8.0 | Contorno liscio: `smoothContour` / `CONTOUR_LEVELS` in `src/path/pathShapes.ts` (Fourier sulla curva nel piano + proiezione lungo la normale), `densifyPath(..., along)`; `SurfacePathEditor.projDir` (anche nella cronologia locale), `smoothContour()`, `autoSmooth` alla chiusura; pulsante, intensità e opzione nello strumento; `GEOMETRY-ENGINE.md` §4; manuale cap. 7. |
 | 2026-12-12 | 1.7.0 | Taglio lungo la superficie: fondo piatto (`capSurface` opzione `flat`, `CutOptions.flatCap`, `report.flatCap`, richiesta `surfaceCut.flatBottom`, nuovo tentativo con la membrana se le verifiche falliscono), documentato in `GEOMETRY-ENGINE.md` (1.7.0); casella nello strumento; manuale cap. 7. |
@@ -190,6 +191,10 @@ perché una sequenza di aggiornamenti riavvia il servizio più volte in pochi se
 ---
 
 ## Changelog dell'applicazione
+
+### 1.9.1 – 2026-12-14
+- Modificato: zone da tagliare in cima al pannello del taglio a stampo (elenco, Modifica / Elimina, bozza); punti e maniglie del contorno a dimensione fissa sullo schermo; gizmo più piccolo.
+- Corretto: app vuota cambiando strumento dopo aver aperto il taglio lungo la superficie senza un solo componente selezionato.
 
 ### 1.9.0 – non rilasciata
 - Aggiunto: taglio a stampo (contorno chiuso o linea aperta, profondità, svasatura, smusso, gioco, anteprima, più contorni in un passo, bozza con Approva), duplica/sposta incastri, Adatta al bordo, rotazione e numero di punti delle forme, altezza di stampa, vista esplosa generale, semplificazione (meshoptimizer), perno a D.
