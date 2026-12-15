@@ -1,7 +1,7 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
 import { DoubleSide, EdgesGeometry, Group, LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial, MeshStandardMaterial, BufferGeometry, BufferAttribute, Box3, Vector3 } from 'three';
 import type { GeometryPayload } from '../../worker/protocol';
-import { buildMoldMesh, type MoldCutParams } from '../../engine/moldCut';
+import { buildEdgeGroove, buildMoldMesh, buildMoldPreview, effectiveBevels, type MoldCutParams } from '../../engine/moldCut';
 import type { SurfacePoint, Vec3 } from '../../engine/types';
 import type { MoldCutData } from '../../model/moldCutOps';
 import type { SurfaceCutData } from '../../model/surfaceCutOps';
@@ -56,7 +56,7 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
   const [result, setResult] = useState<{ data: SurfaceCutData; created: string[] } | null>(null);
   const [moldResult, setMoldResult] = useState<{ data: MoldCutData; created: string[] } | null>(null);
   const [method, setMethod] = useState<'mold' | 'incise'>('mold');
-  const [mold, setMold] = useState({ depth: 2, taper: 0, bevel: 0, gap: 0.15 });
+  const [mold, setMold] = useState({ depth: 2, taper: 0, bevel: 0, gap: 0.15, edgeBevel: 0 });
   /** direzione di taglio fissata dalla vista (spazio locale); null = automatica */
   const [customDir, setCustomDir] = useState<Vec3 | null>(null);
   const [previewErr, setPreviewErr] = useState<string | null>(null);
@@ -96,6 +96,80 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
     ctx.viewer.setXray(xray);
   }, [ctx, xray]);
 
+  const minStep = () => (ed.query ? ed.query.meanEdgeLength * 0.25 : 0);
+
+  // smussi col mouse: tieni premuto B (bordo visibile) o N (fondo) e muovi il mouse;
+  // destra/su = più largo, sinistra/giù = più stretto, Shift = regolazione fine
+  const moldRef = useRef(mold);
+  moldRef.current = mold;
+  const canAdjust = method === 'mold' && !!c && ed.closed && ed.points.length >= 3;
+  const [adjusting, setAdjusting] = useState<'edgeBevel' | 'bevel' | null>(null);
+  const [rebuild, setRebuild] = useState(0);
+  useEffect(() => {
+    if (!canAdjust) return;
+    const host = ctx.viewer.renderer.domElement.parentElement;
+    const tip = document.createElement('div');
+    tip.className = 'adjust-tip';
+    let mouse = { x: 0, y: 0 };
+    let active: { key: 'edgeBevel' | 'bevel'; x: number; y: number; start: number; hadDraft: boolean } | null = null;
+    const label = (k: 'edgeBevel' | 'bevel', v: number) => {
+      let eff = v;
+      try {
+        eff = effectiveBevels({ outline: ed.getDense().map((p) => p.position), direction: moldDirRef.current ?? [0, 0, 1], ...moldRef.current, [k]: v }, minStep())[k];
+      } catch {
+        /* contorno non valido: si mostra il valore richiesto */
+      }
+      const name = k === 'edgeBevel' ? 'Smusso del bordo' : 'Smusso del fondo';
+      return `${name}: ${fmt(v, 2)} mm${eff < v - 1e-3 ? ` (massimo qui ${fmt(eff, 2)})` : ''}`;
+    };
+    const place = () => {
+      const r = host?.getBoundingClientRect();
+      if (r) tip.style.transform = `translate(${mouse.x - r.left + 16}px, ${mouse.y - r.top + 16}px)`;
+    };
+    const end = () => {
+      if (!active) return;
+      const redo = active.hadDraft;
+      active = null;
+      tip.remove();
+      setAdjusting(null);
+      if (redo) setRebuild((x) => x + 1); // la bozza va ricalcolata con il nuovo smusso
+    };
+    const onDown = (e: KeyboardEvent) => {
+      const k = e.key.toLowerCase() === 'b' ? 'edgeBevel' : e.key.toLowerCase() === 'n' ? 'bevel' : null;
+      const t = e.target as HTMLElement | null;
+      if (!k || e.repeat || active || e.ctrlKey || e.metaKey || e.altKey || (t && /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName))) return;
+      e.preventDefault();
+      active = { key: k, x: mouse.x, y: mouse.y, start: moldRef.current[k], hadDraft: !!draftRef.current };
+      tip.textContent = label(k, active.start);
+      host?.appendChild(tip);
+      place();
+      setAdjusting(k);
+    };
+    const onMove = (e: PointerEvent) => {
+      mouse = { x: e.clientX, y: e.clientY };
+      if (!active) return;
+      const px = e.clientX - active.x - (e.clientY - active.y);
+      const v = Math.max(0, Math.round((active.start + px * (e.shiftKey ? 0.002 : 0.01)) * 100) / 100);
+      if (v !== moldRef.current[active.key]) setMold((m) => ({ ...m, [active!.key]: v }));
+      tip.textContent = label(active.key, v);
+      place();
+    };
+    const onUp = (e: KeyboardEvent) => {
+      if (active && e.key.toLowerCase() === (active.key === 'edgeBevel' ? 'b' : 'n')) end();
+    };
+    window.addEventListener('keydown', onDown);
+    window.addEventListener('keyup', onUp);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('blur', end);
+    return () => {
+      end();
+      window.removeEventListener('keydown', onDown);
+      window.removeEventListener('keyup', onUp);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('blur', end);
+    };
+  }, [ctx, ed, canAdjust]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // anteprima dello stampo: solido arancione trasparente nello spazio locale del componente
   useEffect(() => {
     const id = c?.id;
@@ -127,26 +201,9 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
     }
     moldDirRef.current = dir;
     setHasMoldDir(true);
-    const geo = objs.mesh.geometry;
-    if (!geo.boundingBox) geo.computeBoundingBox();
-    const bb = geo.boundingBox!;
-    const corners: Vec3[] = [];
-    for (const x of [bb.min.x, bb.max.x]) for (const y of [bb.min.y, bb.max.y]) for (const z of [bb.min.z, bb.max.z]) corners.push([x, y, z]);
-    const dd = Math.hypot(...dir);
-    const hs = corners.map((q) => (q[0] * dir![0] + q[1] * dir![1] + q[2] * dir![2]) / dd);
     try {
-      const { mesh } = buildMoldMesh({ outline: pts, open: !ed.closed, direction: dir, ...mold }, [Math.min(...hs), Math.max(...hs)], ed.query ? ed.query.meanEdgeLength * 0.25 : 0);
-      const g = new BufferGeometry();
-      g.setAttribute('position', new BufferAttribute(mesh.positions as Float32Array, 3));
-      g.setIndex(new BufferAttribute(mesh.indices, 1));
-      const grp = new Group();
-      const m = new Mesh(g, new MeshBasicMaterial({ color: 0xff8a00, transparent: true, opacity: ed.closed ? 0.28 : 0.12, depthWrite: false, side: DoubleSide }));
-      m.raycast = () => {};
-      m.renderOrder = 30;
-      const edges = new LineSegments(new EdgesGeometry(g, 25), new LineBasicMaterial({ color: 0xff6a00, transparent: true, opacity: 0.8, depthTest: false }));
-      edges.raycast = () => {};
-      edges.renderOrder = 31;
-      grp.add(m, edges);
+      const params: MoldCutParams = { outline: pts, open: !ed.closed, direction: dir, ...mold };
+      const grp = ed.closed ? moldPreviewObject(params, minStep(), false) : openLinePreview(objs.mesh.geometry, params, minStep());
       ctx.viewer.setComponentOverlay(id, 'moldPreview', grp);
       setPreviewErr(null);
     } catch (e) {
@@ -164,27 +221,10 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
     const clear = () => ctx.viewer.setComponentOverlay(id, 'moldQueue', null);
     const objs = ctx.viewer.getComponentObjects(id);
     if (method !== 'mold' || !myQueue.length || !objs || draft) return clear(), clear;
-    const geo = objs.mesh.geometry;
-    if (!geo.boundingBox) geo.computeBoundingBox();
-    const bb = geo.boundingBox!;
     const grp = new Group();
     for (const q of myQueue) {
-      const dir = q.params.direction;
-      const dd = Math.hypot(...dir);
-      const hs: number[] = [];
-      for (const x of [bb.min.x, bb.max.x]) for (const y of [bb.min.y, bb.max.y]) for (const z of [bb.min.z, bb.max.z]) hs.push((x * dir[0] + y * dir[1] + z * dir[2]) / dd);
       try {
-        const { mesh } = buildMoldMesh(q.params, [Math.min(...hs), Math.max(...hs)], ed.query ? ed.query.meanEdgeLength * 0.25 : 0);
-        const g = new BufferGeometry();
-        g.setAttribute('position', new BufferAttribute(mesh.positions as Float32Array, 3));
-        g.setIndex(new BufferAttribute(mesh.indices, 1));
-        const m = new Mesh(g, new MeshBasicMaterial({ color: 0xffb347, transparent: true, opacity: 0.22, depthWrite: false, side: DoubleSide }));
-        m.raycast = () => {};
-        m.renderOrder = 30;
-        const edges = new LineSegments(new EdgesGeometry(g, 25), new LineBasicMaterial({ color: 0xff9a2e, transparent: true, opacity: 0.7, depthTest: false }));
-        edges.raycast = () => {};
-        edges.renderOrder = 31;
-        grp.add(m, edges);
+        grp.add(moldPreviewObject(q.params, minStep(), true));
       } catch {
         /* contorno già verificato quando è stato aggiunto */
       }
@@ -200,6 +240,10 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
   const draftRef = useRef(draft);
   draftRef.current = draft;
   useEffect(() => () => hideDraft(draftRef.current?.componentId), []); // eslint-disable-line react-hooks/exhaustive-deps
+  // finita la regolazione col mouse, la bozza che c'era viene ricostruita con i nuovi smussi
+  useEffect(() => {
+    if (rebuild) void buildDraft();
+  }, [rebuild]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // uscita dallo strumento
   useEffect(
@@ -236,8 +280,8 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
     const cur = currentZone();
     setQueued((q) => q.flatMap((x) => (x.id !== z.id ? [x] : cur ? [cur] : [])));
     ed.load(z);
-    const { depth, taper, bevel, gap } = z.params;
-    setMold({ depth, taper, bevel, gap });
+    const { depth, taper, bevel, gap, edgeBevel = 0 } = z.params;
+    setMold({ depth, taper, bevel, gap, edgeBevel });
     setCustomDir(z.customDir);
     setRimInfo(null);
     if (ed.mode !== 'edit') ed.setMode(z.shape ? 'navigate' : 'edit');
@@ -260,7 +304,7 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
   /** firma dei parametri: se cambia, la bozza non è più valida */
   const draftSig = () => {
     const l = moldList();
-    return typeof l === 'string' ? l : JSON.stringify(l.map((p) => [p.outline.length, p.outline[0], p.outline[p.outline.length - 1], p.direction, p.depth, p.taper, p.bevel, p.gap, p.open]));
+    return typeof l === 'string' ? l : JSON.stringify(l.map((p) => [p.outline.length, p.outline[0], p.outline[p.outline.length - 1], p.direction, p.depth, p.taper, p.bevel, p.gap, p.edgeBevel ?? 0, p.open]));
   };
   const showDraft = (id: string, geoms: GeometryPayload[], d: MoldCutData, list: MoldCutParams[]) => {
     const objs = ctx.viewer.getComponentObjects(id);
@@ -612,6 +656,8 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
                     <NumberField value={mold.taper} step={5} min={0} decimals={0} onCommit={(v) => setMold({ ...mold, taper: Math.max(0, Math.min(80, v)) })} />
                     <span>Smusso del fondo (mm)</span>
                     <NumberField value={mold.bevel} step={0.25} min={0} decimals={2} onCommit={(v) => setMold({ ...mold, bevel: Math.max(0, v) })} />
+                    <span>Smusso del bordo (mm)</span>
+                    <NumberField value={mold.edgeBevel} step={0.1} min={0} decimals={2} onCommit={(v) => setMold({ ...mold, edgeBevel: Math.max(0, v) })} />
                     <span>Gioco (mm)</span>
                     <NumberField value={mold.gap} step={0.05} min={0} decimals={2} onCommit={(v) => setMold({ ...mold, gap: Math.max(0, Math.min(2, v)) })} />
                   </>
@@ -619,8 +665,15 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
               </div>
               <p className="hint">
                 {customDir ? 'Direzione: fissata dalla vista. ' : ed.closed ? 'Direzione: di fronte al contorno. ' : 'Direzione: la vista con cui hai disegnato la linea. '}
-                {ed.closed && 'Profondità: oltre il punto più profondo del contorno. Svasatura: il pezzo si restringe verso il fondo (entra più facilmente). Gioco: spazio sulle pareti tra pezzo e sede (FDM 0,15–0,3; resina 0,05–0,15). Le impostazioni restano per il taglio successivo (es. il secondo occhio).'}
+                {ed.closed && 'Profondità: oltre il punto più profondo del contorno. Svasatura: il pezzo si restringe verso il fondo (entra più facilmente). Smusso del bordo: scanalatura a 45° sul bordo visibile, larga tanto per lato su pezzo e sede (nasconde la giunzione). Gioco: spazio sulle pareti tra pezzo e sede (FDM 0,15–0,3; resina 0,05–0,15). Le impostazioni restano per il taglio successivo (es. il secondo occhio).'}
               </p>
+              {ed.closed && (
+                <p className={`hint${adjusting ? ' on-hint' : ''}`}>
+                  {adjusting
+                    ? 'Muovi il mouse: destra o su = più largo, sinistra o giù = più stretto (Shift = fine). Rilascia il tasto per confermare.'
+                    : <>Smussi col mouse: tieni premuto <kbd>B</kbd> (bordo visibile, anello rosso) o <kbd>N</kbd> (fondo) e muovi il mouse: l'anteprima cambia in tempo reale.</>}
+                </p>
+              )}
               {previewErr && <div className="verdict-box bad">{previewErr}</div>}
               {draft && draft.componentId === c?.id ? (
                 <div className="btn-row">
@@ -680,6 +733,7 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
               </li>
             ))}
             {!moldResult.data.open && moldResult.data.volumes.removedByGap > 1e-6 && <li>Gioco sulle pareti: {fmt(moldResult.data.volumes.removedByGap, 2)} mm³ tolti dal pezzo</li>}
+            {!moldResult.data.open && (moldResult.data.volumes.removedByEdge ?? 0) > 1e-6 && <li>Smusso del bordo: {fmt(moldResult.data.volumes.removedByEdge, 2)} mm³ tolti da pezzo e sede</li>}
             {moldResult.data.warnings.map((w, i) => (
               <li key={'w' + i} className="warn">
                 {w}
@@ -741,6 +795,45 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
 }
 
 const EMPTY: SavedPath[] = [];
+
+/** Mesh trasparente (non selezionabile) da una mesh indicizzata. */
+function previewMesh(mesh: { positions: ArrayLike<number>; indices: Uint32Array }, color: number, opacity: number, edgeColor: number | null, edgeOpacity = 0.8) {
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(Float32Array.from(mesh.positions), 3));
+  g.setIndex(new BufferAttribute(mesh.indices, 1));
+  const grp = new Group();
+  // si vede attraverso il modello: l'anteprima è tutta DENTRO (non sporge più dalla superficie)
+  const m = new Mesh(g, new MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, depthTest: false, side: DoubleSide }));
+  m.raycast = () => {};
+  m.renderOrder = 30;
+  grp.add(m);
+  if (edgeColor !== null) {
+    const edges = new LineSegments(new EdgesGeometry(g, 25), new LineBasicMaterial({ color: edgeColor, transparent: true, opacity: edgeOpacity, depthTest: false }));
+    edges.raycast = () => {};
+    edges.renderOrder = 31;
+    grp.add(edges);
+  }
+  return grp;
+}
+
+/** Anteprima di uno stampo chiuso: solo la parte che entra nel modello + l'anello dello smusso del bordo. */
+function moldPreviewObject(p: MoldCutParams, minStep: number, queued: boolean) {
+  const grp = previewMesh(buildMoldPreview(p, minStep), queued ? 0xffb347 : 0xff8a00, queued ? 0.12 : 0.18, queued ? 0xff9a2e : 0xff6a00, queued ? 0.6 : 0.85);
+  const groove = buildEdgeGroove(p, minStep);
+  if (groove) grp.add(previewMesh(groove, 0xff3b6b, queued ? 0.3 : 0.5, null));
+  return grp;
+}
+
+/** Linea aperta: lo stampo attraversa tutto il modello (dagli angoli della bounding box). */
+function openLinePreview(geo: BufferGeometry, p: MoldCutParams, minStep: number) {
+  if (!geo.boundingBox) geo.computeBoundingBox();
+  const bb = geo.boundingBox!;
+  const dir = p.direction;
+  const dd = Math.hypot(...dir);
+  const hs: number[] = [];
+  for (const x of [bb.min.x, bb.max.x]) for (const y of [bb.min.y, bb.max.y]) for (const z of [bb.min.z, bb.max.z]) hs.push((x * dir[0] + y * dir[1] + z * dir[2]) / dd);
+  return previewMesh(buildMoldMesh(p, [Math.min(...hs), Math.max(...hs)], minStep).mesh, 0xff8a00, 0.12, 0xff6a00);
+}
 
 registerTool({
   id: 'surfaceCut',

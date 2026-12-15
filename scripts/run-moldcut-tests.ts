@@ -85,6 +85,33 @@ await T.step('occhio (cerchio) con gioco, svasatura e smusso: pezzo + sede, soli
   return `pezzo ${v.parts[0].toFixed(1)} mm³, gioco toglie ${v.removedByGap.toFixed(2)} mm³, fondo ${r.data.cutFace!.area.toFixed(1)} mm² · senza gioco errore volume ${(Math.abs(r0.ok ? r0.data.volumes.removedByGap : 0) / std.stats.volume).toExponential(1)}`;
 });
 
+await T.step('smusso del bordo visibile (1.10.0): scanalatura a V su pezzo e sede, solidi, volumi conservati', async () => {
+  const s = circleAt(headHit.position, 4, qStd, [0, -1, 0])!;
+  const outline = pos(shapePath(s, qStd)!);
+  const dir: Vec3 = [-s.normal[0], -s.normal[1], -s.normal[2]];
+  const base = { outline, direction: dir, depth: 1.5, taper: 0, bevel: 0.3, gap: 0.15 };
+  const r0 = await mold(std, base);
+  const r = await mold(std, { ...base, edgeBevel: 0.5 });
+  assert(r0.ok && r.ok, r.ok ? (r0.ok ? '' : r0.message) : r.message);
+  assert(r.data.analyses.every(solid) && r.out.geometries.length === 2, 'parti non valide');
+  const [piece, rest] = r.out.geometries;
+  assert(overlap(piece.mesh, rest.mesh) < 1e-4, 'compenetrazione');
+  const v = r.data.volumes, w0 = r0.data.volumes;
+  const dPiece = w0.parts[0] - v.parts[0], dRest = w0.parts[1] - v.parts[1];
+  // tolto da ENTRAMBE le parti, e il conto torna: modello = pezzo + resto + gioco + smusso
+  assert(dPiece > 0.05 && dRest > 0.05, `tolto dal pezzo ${dPiece}, dalla sede ${dRest}`);
+  assert(Math.abs(v.removedByEdge - dPiece - dRest) < 1e-3 * v.model, `smusso ${v.removedByEdge} vs ${dPiece + dRest}`);
+  assert(Math.abs(v.model - v.parts[0] - v.parts[1] - v.removedByGap - v.removedByEdge) < 1e-6 * v.model, 'bilancio dei volumi');
+  assert(Math.abs(v.removedByGap - w0.removedByGap) < 1e-3 * v.model, 'il gioco non cambia');
+  // scanalatura a 45° di lato c lungo un contorno di 2πr: circa c² · 2πr
+  const expect = 0.5 * 0.5 * 2 * Math.PI * 4;
+  assert(v.removedByEdge > expect * 0.5 && v.removedByEdge < expect * 1.6, `volume smusso ${v.removedByEdge.toFixed(2)}, atteso ~${expect.toFixed(2)}`);
+  // smusso enorme: limitato (mai oltre ¼ del raggio equivalente), il taglio riesce lo stesso
+  const rBig = await mold(std, { ...base, edgeBevel: 50 });
+  assert(rBig.ok && rBig.data.analyses.every(solid), rBig.ok ? 'parti non valide' : rBig.message);
+  return `tolti ${dPiece.toFixed(2)} mm³ dal pezzo e ${dRest.toFixed(2)} dalla sede (atteso ~${expect.toFixed(2)} in tutto) · smusso 50 mm limitato: ok`;
+});
+
 await T.step('contorno a mano seghettato su una testa a punti d\'uncinetto: lo stampo taglia lo stesso', async () => {
   const sph = wasm.Manifold.sphere(20, 320);
   const m = sph.getMesh();

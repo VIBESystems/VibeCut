@@ -15,6 +15,13 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+### Aggiunto
+- Taglio a stampo: **smusso del bordo visibile**. Una scanalatura a 45° lungo il contorno, sul pezzo e sulla sede, che nasconde la giunzione; nell'anteprima è l'anello rosso. Il rapporto indica quanti mm³ toglie.
+- **Smussi col mouse**: tieni premuto **B** (bordo) o **N** (fondo) e muovi il mouse; l'anteprima cambia in tempo reale e accanto al cursore compare il valore. Se la bozza era aperta, al rilascio del tasto viene ricalcolata.
+
+### Modificato
+- L'anteprima arancione dello stampo mostra solo la parte che entra nel modello: non sporge più dalla superficie.
+
 ## [1.9.1] – 2026-12-14
 
 ### Modificato

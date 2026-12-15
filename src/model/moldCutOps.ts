@@ -22,7 +22,7 @@ export interface MoldCutData {
   names: string[];
   /** linea aperta: quante parti stanno dal lato sinistro */
   leftCount: number;
-  volumes: { model: number; parts: number[]; removedByGap: number };
+  volumes: { model: number; parts: number[]; removedByGap: number; removedByEdge: number };
   analyses: MeshDiagnostics[];
   /** fondo della sede (contorno chiuso), orientato dalla sede verso il pezzo */
   cutFace: CutFace | null;
@@ -92,6 +92,7 @@ registerOperation('moldCut', async (req, { store, manifold, progress }) => {
         model: results[0].volumes.model,
         parts: [...results.map((r) => r.volumes.parts[0]), results[n - 1].volumes.parts[1]],
         removedByGap: results.reduce((s, r) => s + r.volumes.removedByGap, 0),
+        removedByEdge: results.reduce((s, r) => s + r.volumes.removedByEdge, 0),
       };
   const warnings = results.flatMap((r, i) => r.warnings.map((w) => (n > 1 ? `Contorno ${i + 1}: ${w}` : w)));
   const data: MoldCutData = { open, names, leftCount, volumes, analyses, cutFace, cutFaces, pieceCount: open ? 0 : n, warnings };

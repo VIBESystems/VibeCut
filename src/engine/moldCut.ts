@@ -32,6 +32,11 @@ export interface MoldCutParams {
   taper: number;
   /** raggio dello smusso del bordo del fondo (mm, 0 = spigolo vivo) */
   bevel: number;
+  /**
+   * smusso del bordo VISIBILE (mm, 0 = nessuno; dalla 1.10.0): a 45° sia sul pezzo sia sulla sede,
+   * largo `edgeBevel` per lato sulla superficie (una scanalatura a V lungo il contorno)
+   */
+  edgeBevel?: number;
   /** gioco tra pezzo e sede (mm): le pareti del pezzo sono arretrate di tanto (il fondo no) */
   gap: number;
 }
@@ -42,6 +47,8 @@ export interface MoldFrame {
   e2: Vec3;
   /** contorno nel piano (x, y), semplificato; antiorario */
   poly: [number, number][];
+  /** profondità di ogni punto di `poly` (stesso ordine) */
+  hs: number[];
   /** profondità minima / massima dei punti del contorno */
   hMin: number;
   hMax: number;
@@ -98,21 +105,24 @@ export function moldFrame(outline: Vec3[], direction: Vec3, open = false, minSte
   const [e1, e2] = basis(d);
   let hMin = Infinity, hMax = -Infinity;
   const raw: [number, number][] = [];
+  const rawH: number[] = [];
   for (const p of outline) {
     const h = dot(p, d);
     hMin = Math.min(hMin, h);
     hMax = Math.max(hMax, h);
     raw.push([dot(p, e1), dot(p, e2)]);
+    rawH.push(h);
   }
   // via i punti troppo vicini (visti lungo la direzione): evitano triangoli degeneri
   const poly: [number, number][] = [];
-  for (const q of raw) {
+  const hs: number[] = [];
+  raw.forEach((q, i) => {
     const last = poly[poly.length - 1];
-    if (!last || Math.hypot(q[0] - last[0], q[1] - last[1]) > Math.max(minStep, 1e-6)) poly.push(q);
-  }
+    if (!last || Math.hypot(q[0] - last[0], q[1] - last[1]) > Math.max(minStep, 1e-6)) poly.push(q), hs.push(rawH[i]);
+  });
   if (!open && poly.length > 3) {
     const f = poly[0], l = poly[poly.length - 1];
-    if (Math.hypot(f[0] - l[0], f[1] - l[1]) <= Math.max(minStep, 1e-6)) poly.pop();
+    if (Math.hypot(f[0] - l[0], f[1] - l[1]) <= Math.max(minStep, 1e-6)) poly.pop(), hs.pop();
   }
   if (poly.length < (open ? 2 : 3)) throw new MoldCutError('Visto lungo la direzione di taglio il contorno è quasi un punto: gira la vista.');
   let perim = 0;
@@ -122,18 +132,19 @@ export function moldFrame(outline: Vec3[], direction: Vec3, open = false, minSte
   }
   if (!open) {
     if (!isSimple(poly)) throw new MoldCutError('Visto lungo la direzione di taglio il contorno si sovrappone a sé stesso: gira la vista (guarda la zona di fronte) o sposta i punti che si incrociano.');
-    if (area2(poly) < 0) poly.reverse();
+    if (area2(poly) < 0) poly.reverse(), hs.reverse();
   } else if (!isSimple(poly, false)) throw new MoldCutError('Visto lungo la direzione di taglio la linea si incrocia: gira la vista o sposta i punti.');
-  return { d, e1, e2, poly, hMin, hMax, rEq: perim / (2 * Math.PI) };
+  return { d, e1, e2, poly, hs, hMin, hMax, rEq: perim / (2 * Math.PI) };
 }
 
 /**
- * Contorno spostato verso l'interno di `off` (mm): ogni vertice lungo la bisettrice delle normali
+ * Contorno spostato verso l'interno di `off` (mm; negativo = verso l'esterno): ogni vertice lungo la bisettrice delle normali
  * dei due lati (con limite allo spigolo); se il risultato non è semplice, scalatura attorno al
  * baricentro con lo stesso arretramento medio.
  */
 function inset(poly: [number, number][], off: number, rEq: number): [number, number][] {
-  if (!(off > 0)) return poly;
+  // off < 0 = verso l'esterno (smusso del bordo visibile)
+  if (!off) return poly;
   const n = poly.length;
   const out: [number, number][] = [];
   for (let i = 0; i < n; i++) {
@@ -263,6 +274,81 @@ export function buildMoldMesh(p: MoldCutParams, range: [number, number], minStep
   return { mesh: loft(f, secs), frame: f, bottom: secs[secs.length - 1].poly, hBottom: secs[secs.length - 1].h };
 }
 
+/**
+ * Anteprima dello stampo per l'interfaccia (contorno chiuso): come lo stampo, ma le pareti partono
+ * dalla superficie (ogni punto alla propria profondità) e manca il tappo esterno, così non sporge
+ * fuori dal modello. Non è un solido: solo da visualizzare.
+ */
+export function buildMoldPreview(p: MoldCutParams, minStep = 0): IndexedMesh {
+  const f = moldFrame(p.outline, p.direction, false, minStep);
+  const secs = sections(f, p, f.hMin, 0).slice(1);
+  const n = f.poly.length;
+  const rings = [f.poly.map(([x, y], i) => [x, y, f.hs[i]] as Vec3), ...secs.map((s) => inset(f.poly, s.off, f.rEq).map(([x, y]) => [x, y, s.h] as Vec3))];
+  const positions = new Float32Array(rings.length * n * 3);
+  rings.forEach((r, k) => r.forEach(([x, y, h], i) => {
+    for (let c = 0; c < 3; c++) positions[3 * (k * n + i) + c] = f.e1[c] * x + f.e2[c] * y + f.d[c] * h;
+  }));
+  const idx: number[] = [];
+  for (let k = 0; k + 1 < rings.length; k++)
+    for (let i = 0; i < n; i++) {
+      const a = k * n + i, b = k * n + ((i + 1) % n), c = (k + 1) * n + i, e = (k + 1) * n + ((i + 1) % n);
+      idx.push(a, c, b, b, c, e);
+    }
+  const last = rings.length - 1;
+  const capBot = earcut(rings[last].flatMap(([x, y]) => [x, y]));
+  for (let t = 0; t < capBot.length; t += 3) idx.push(last * n + capBot[t], last * n + capBot[t + 2], last * n + capBot[t + 1]);
+  return { positions, indices: new Uint32Array(idx) };
+}
+
+/** Smussi effettivi (fondo e bordo visibile) dopo i limiti dovuti a contorno e profondità. */
+export function effectiveBevels(p: MoldCutParams, minStep = 0): { bevel: number; edgeBevel: number } {
+  const f = moldFrame(p.outline, p.direction, false, minStep);
+  const span = Math.max(Math.max(p.depth, 0), 1e-6);
+  return { bevel: Math.max(0, Math.min(p.bevel, span * 0.9, f.rEq * 0.45)), edgeBevel: edgeBevelSize(f, p) };
+}
+
+/** Larghezza effettiva dello smusso del bordo visibile (limitata da contorno e profondità). */
+export function edgeBevelSize(f: MoldFrame, p: MoldCutParams): number {
+  const c = Math.max(0, p.edgeBevel ?? 0);
+  return Math.min(c, f.rEq * 0.25, (f.hMax + Math.max(p.depth, 0) - f.hMin) * 0.6);
+}
+
+/**
+ * Smusso del bordo visibile: anello a sezione triangolare lungo il contorno (scanalatura a V a 45°).
+ * Ogni punto del contorno alla propria profondità h: in alto (h − c) l'anello va da 2c fuori a 2c
+ * dentro, in basso (h + c) si chiude sul contorno; sulla superficie (h) è largo c per lato. Tolto sia
+ * dal pezzo sia dalla sede. null se lo smusso è nullo.
+ */
+export function buildEdgeGroove(p: MoldCutParams, minStep = 0): IndexedMesh | null {
+  if (p.open) return null;
+  const f = moldFrame(p.outline, p.direction, false, minStep);
+  const c = edgeBevelSize(f, p);
+  if (!(c > 1e-6)) return null;
+  const out = inset(f.poly, -2 * c, f.rEq), inn = inset(f.poly, 2 * c, f.rEq);
+  if (!isSimple(out) || !isSimple(inn) || area2(inn) <= 0) throw new MoldCutError('Smusso del bordo troppo largo per questo contorno: riducilo.');
+  const n = f.poly.length;
+  // anelli: 0 = esterno in alto, 1 = interno in alto, 2 = contorno in basso
+  const rings = [out.map(([x, y], i) => [x, y, f.hs[i] - c]), inn.map(([x, y], i) => [x, y, f.hs[i] - c]), f.poly.map(([x, y], i) => [x, y, f.hs[i] + c])];
+  const positions = new Float32Array(3 * n * 3);
+  rings.forEach((r, k) => r.forEach(([x, y, h], i) => {
+    for (let q = 0; q < 3; q++) positions[3 * (k * n + i) + q] = f.e1[q] * x + f.e2[q] * y + f.d[q] * h;
+  }));
+  const idx: number[] = [];
+  for (let k = 0; k < 3; k++) {
+    const k2 = (k + 1) % 3;
+    for (let i = 0; i < n; i++) {
+      const a = k * n + i, b = k * n + ((i + 1) % n), cc = k2 * n + i, e = k2 * n + ((i + 1) % n);
+      idx.push(a, cc, b, b, cc, e);
+    }
+  }
+  const mesh: IndexedMesh = { positions, indices: new Uint32Array(idx) };
+  if (signedVolume(mesh) < 0) {
+    const I = mesh.indices;
+    for (let t = 0; t < I.length; t += 3) [I[t + 1], I[t + 2]] = [I[t + 2], I[t + 1]];
+  }
+  return mesh;
+}
+
 export interface MoldCutResult {
   /** chiuso: [pezzo, resto]; aperto: [lato sinistro…, lato destro…] (un elemento per guscio) */
   parts: IndexedMesh[];
@@ -270,7 +356,8 @@ export interface MoldCutResult {
   leftCount: number;
   /** fondo della sede (faccia piana per gli incastri), solo per il contorno chiuso */
   cutFace: { positions: number[]; indices: number[]; normal: Vec3; area: number } | null;
-  volumes: { model: number; parts: number[]; removedByGap: number };
+  /** removedByEdge: volume tolto dallo smusso del bordo visibile (pezzo + sede) */
+  volumes: { model: number; parts: number[]; removedByGap: number; removedByEdge: number };
   warnings: string[];
 }
 
@@ -333,7 +420,7 @@ export function moldCut(w: ManifoldWasm, model: IndexedMesh, p: MoldCutParams, m
       const dropped = ls.length + rs.length - lk.length - rk.length;
       if (dropped) warnings.push(`${dropped} frammenti microscopici scartati.`);
       const parts = [...lk, ...rk].map(fromMan);
-      return { parts, leftCount: lk.length, cutFace: null, volumes: { model: vModel, parts: [...lk, ...rk].map((x) => x.volume()), removedByGap: 0 }, warnings };
+      return { parts, leftCount: lk.length, cutFace: null, volumes: { model: vModel, parts: [...lk, ...rk].map((x) => x.volume()), removedByGap: 0, removedByEdge: 0 }, warnings };
     }
     // pezzo: stampo ristretto del gioco; resto: modello meno lo stampo intero
     let Cp = C;
@@ -347,8 +434,19 @@ export function moldCut(w: ManifoldWasm, model: IndexedMesh, p: MoldCutParams, m
       trash.push(Cp);
       if (Cp.status() !== 'NoError') throw new MoldCutError('Gioco troppo grande per questo contorno.');
     }
-    const piece = A.intersect(Cp), rest = A.subtract(C);
+    let piece = A.intersect(Cp), rest = A.subtract(C);
     trash.push(piece, rest);
+    const v0 = piece.volume() + rest.volume();
+    // smusso del bordo visibile: la scanalatura a V viene tolta da entrambe le parti
+    const groove = buildEdgeGroove(p, minStep);
+    if (groove) {
+      const G = toMan(w, groove);
+      trash.push(G);
+      if (G.status() !== 'NoError') throw new MoldCutError('Impossibile costruire lo smusso del bordo: riducilo o semplifica il contorno.');
+      piece = piece.subtract(G);
+      rest = rest.subtract(G);
+      trash.push(piece, rest);
+    }
     if (piece.isEmpty() || piece.volume() < vModel * 1e-7) throw new MoldCutError('Lo stampo non racchiude nessuna parte del modello: controlla direzione e profondità.');
     if (rest.isEmpty()) throw new MoldCutError('Lo stampo racchiude tutto il modello: riduci il contorno o la profondità.');
     const pieceShells = piece.decompose();
@@ -374,7 +472,7 @@ export function moldCut(w: ManifoldWasm, model: IndexedMesh, p: MoldCutParams, m
       parts: [fromMan(piece), fromMan(rest)],
       leftCount: 1,
       cutFace: { positions, indices, normal: nrm, area },
-      volumes: { model: vModel, parts: [vPiece, vRest], removedByGap: vModel - vPiece - vRest },
+      volumes: { model: vModel, parts: [vPiece, vRest], removedByGap: vModel - v0, removedByEdge: v0 - vPiece - vRest },
       warnings,
     };
   } finally {

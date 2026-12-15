@@ -238,6 +238,21 @@ pareti dritte e fondo piatto per costruzione. È un **modulo nuovo**: il motore 
   linea aperta sul manichino, contorno a 8 → errore, incastro sul fondo, Adatta al bordo (solco r 3,2 mm:
   da 2,4 → 2,96 e da 4,3 → 3,16; sfera liscia 0 punti spostati).
 
+### 1.10.0 – smusso del bordo visibile e anteprima dello stampo (`moldCut.ts`)
+**Necessità documentata**: l'utente vuole smussare anche lo spigolo visibile tra pezzo e sede, e vedere
+l'anteprima solo dove lo stampo entra nel modello. Modulo della 1.9.0; il motore della Fase 0 non cambia.
+- `MoldFrame.hs`: profondità di ogni punto del poligono (stesso ordine, anche dopo semplificazione e inversione).
+- `inset(poly, off)`: con `off < 0` sposta verso l'esterno (prima un offset non positivo restituiva il poligono).
+- `buildEdgeGroove` (`MoldCutParams.edgeBevel`, facoltativo, assente = 0): anello chiuso a sezione triangolare;
+  per ogni punto del contorno alla sua profondità h: esterno a 2c e interno a 2c alla quota h − c, contorno alla
+  quota h + c → scanalatura a 45° larga c per lato sulla superficie. Pezzo e resto: `− anello`.
+  c = min(edgeBevel, ¼ rEq, 0,6 · (hMax + depth − hMin)) (`edgeBevelSize`); offset non semplici → errore.
+- Volumi: `removedByEdge` = (pezzo + resto prima dello smusso) − (pezzo + resto dopo); `removedByGap` invariato.
+- `buildMoldPreview`: solo per l'interfaccia, senza tappo esterno, prima sezione per punto alla quota h (sulla
+  superficie): l'anteprima non sporge dal modello. `effectiveBevels` = smussi dopo i limiti (etichetta del mouse).
+- Test `test:moldcut`: smusso 0,5 mm su un occhio r 4 → tolto da pezzo e sede (~5,8 mm³, atteso ~6,3),
+  bilancio modello = parti + gioco + smusso, smusso 50 mm limitato senza errori.
+
 **Semplificazione** (`repairOps`, `repair: 'simplify'`): `MeshoptSimplifier.simplify` (meshoptimizer, MIT) dopo
 la saldatura dei vertici, compattazione, poi la pipeline di riparazione automatica; colori dipinti trasferiti
 per vicinanza (tolleranza 2%). Test: manichino 75 098 → 18 774 triangoli, volume −0,23%, scostamento ≈ 0,04 mm.

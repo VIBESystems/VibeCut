@@ -190,8 +190,14 @@ taglio che non deve essere piana.
    e **fondo piatto**, anche su modelli bitorzoluti. *Direzione*: **Usa la vista attuale** (gira prima la vista
    come vuoi tagliare) oppure **Automatica** (perpendicolare al contorno). Regola **Profondità** (quanto
    scende il fondo oltre il punto più profondo del contorno), **Svasatura %** (il fondo si restringe: il
-   pezzo si sfila meglio), **Smusso del fondo** e **Gioco** (il pezzo resta un po' più piccolo della sede, per
+   pezzo si sfila meglio), **Smusso del fondo**, **Smusso del bordo** (una scanalatura a 45° sul bordo visibile,
+   larga tanto per lato sul pezzo e sulla sede: nasconde la giunzione; anello rosso nell'anteprima) e **Gioco** (il pezzo resta un po' più piccolo della sede, per
    rimontarlo). Premi **Esegui taglio a stampo**, poi **Crea incastri →** per il perno sul fondo.
+   **Smussi col mouse**: con il contorno chiuso tieni premuto **B** (smusso del bordo) o **N** (smusso del
+   fondo) e muovi il mouse: verso destra o in su si allarga, verso sinistra o in giù si stringe, con **Shift**
+   la regolazione è fine. Accanto al cursore compare il valore (e il massimo possibile in quella zona);
+   l'anteprima cambia in tempo reale. Se la bozza era aperta, al rilascio del tasto viene ricalcolata.
+   L'anteprima arancione mostra solo la parte dello stampo che **entra** nel modello.
    **Più pezzi in una volta** (es. i due occhi e la bocca): nella sezione **Zone da tagliare**, in alto nel
    pannello, con il primo contorno chiuso premi **+ Aggiungi zona**: resta in arancione chiaro e disegni il
    successivo. Ogni zona dell'elenco si può riprendere con **Modifica** o togliere con **Elimina**. Il pulsante

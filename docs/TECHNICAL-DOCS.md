@@ -4,6 +4,7 @@
 
 | Data | Versione | Modifica |
 |---|---|---|
+| 2026-12-15 | 1.10.0 | Taglio a stampo: `edgeBevel` / `buildEdgeGroove` / `removedByEdge`, `buildMoldPreview` (anteprima senza parte esterna), `effectiveBevels`, `MoldFrame.hs`, `inset` con offset negativo (dettagli in `GEOMETRY-ENGINE.md`, 1.10.0); regolazione degli smussi col mouse (tasti B / N) in `surfaceCutTool.tsx`. |
 | 2026-12-14 | 1.9.1 | Taglio a stampo: zone (`Zone` in `surfaceCutTool.tsx`, modificabili con `SurfacePathEditor.load`, legate a `geometryId`); punti e maniglie del percorso come `Points` a dimensione fissa in pixel; `ErrorBoundary` attorno al pannello degli strumenti; nessun `return` prima delle funzioni usate dagli effetti di pulizia. |
 | 2026-12-13 | 1.9.0 (non rilasciata) | Taglio a stampo: nuovo modulo `src/engine/moldCut.ts` (prisma/loft del contorno lungo la direzione di vista, booleane Manifold, linea aperta) e operazione `moldCut` (`src/model/moldCutOps.ts`, `more` = altri contorni chiusi in sequenza, `cutFaces`/`pieceCount`), `ModelService.moldCut(..., more)`, bozza con `previewOperation` (overlay `moldDraft`, coda `moldQueue`); incastri: `duplicate()` e spostamento con clic (`moveIdx`); `snapToRim`, `rotateShape`, `autoPointCount` in `pathShapes.ts`; `SurfacePathEditor.snapToRim/rotateShape/setShapeCount/contourNormal`; `ModelService.setPrintHeight/explode/collapse` (`meta.explodeOffset`); riparazione `simplify` (dipendenza **meshoptimizer** 1.3.0, MIT); incastri `shape: 'dkey'` (`DKEY_CUT`); `GEOMETRY-ENGINE.md` (1.9.0); manuale cap. 4, 5, 7, 8; test `test:moldcut`. |
 | 2026-12-12 | 1.8.0 | Contorno liscio: `smoothContour` / `CONTOUR_LEVELS` in `src/path/pathShapes.ts` (Fourier sulla curva nel piano + proiezione lungo la normale), `densifyPath(..., along)`; `SurfacePathEditor.projDir` (anche nella cronologia locale), `smoothContour()`, `autoSmooth` alla chiusura; pulsante, intensità e opzione nello strumento; `GEOMETRY-ENGINE.md` §4; manuale cap. 7. |
@@ -191,6 +192,10 @@ perché una sequenza di aggiornamenti riavvia il servizio più volte in pochi se
 ---
 
 ## Changelog dell'applicazione
+
+### 1.10.0 – 2026-12-15
+- Aggiunto: smusso del bordo visibile nel taglio a stampo; smussi regolabili col mouse (B / N) con anteprima in tempo reale.
+- Modificato: l'anteprima dello stampo non sporge più dal modello.
 
 ### 1.9.1 – 2026-12-14
 - Modificato: zone da tagliare in cima al pannello del taglio a stampo (elenco, Modifica / Elimina, bozza); punti e maniglie del contorno a dimensione fissa sullo schermo; gizmo più piccolo.

@@ -278,3 +278,8 @@ pre.log { max-height: 220px; overflow: auto; font-size: 11px; background: var(--
 .paint-counts li { display: flex; align-items: center; gap: 6px; }
 .fil-badge { display: inline-block; min-width: 14px; padding: 0 3px; border-radius: 3px; font-size: 10px; background: var(--panel-2); color: var(--muted); text-align: center; }
 .comp-name .fil-badge { margin-left: 6px; }
+
+/* regolazione degli smussi col mouse (1.10.0) */
+.adjust-tip { position: absolute; left: 0; top: 0; z-index: 6; pointer-events: none; background: rgba(20, 23, 28, 0.92); color: #fff; border: 1px solid #ff3b6b; border-radius: 6px; padding: 4px 8px; font-size: 12px; white-space: nowrap; }
+.hint.on-hint { color: var(--accent); }
+kbd { font: inherit; font-size: 11px; border: 1px solid var(--line-2); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; }
