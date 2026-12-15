@@ -15,6 +15,17 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+### Modificato
+- Taglio lungo la superficie: tra due punti scelti la linea va dritta da un punto all'altro (sezione della
+  superficie con un piano per i due punti) invece di seguire i triangoli; il contorno non è più frastagliato.
+- Il *contorno liscio automatico alla chiusura* ora è spento di serie: il contorno resta sui punti scelti
+  (si addolcisce a mano con Modifica, Leviga o Contorno liscio).
+- Mentre si segnano i punti l'anteprima arancione dello stampo non si mostra: compare a contorno chiuso.
+
+### Corretto
+- Passando a un altro strumento (es. Incastri) e tornando, il percorso disegnato, le impostazioni dello stampo
+  e la direzione fissata venivano persi.
+
 ## [1.10.0] – 2026-12-15
 
 ### Aggiunto

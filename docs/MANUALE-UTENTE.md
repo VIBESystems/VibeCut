@@ -160,7 +160,10 @@ taglio che non deve essere piana.
 
 1. Seleziona **un** componente e scegli **Taglio lungo la superficie**.
 2. Modalità **Disegna**: clic = aggiunge un punto · clic e trascina = mano libera · clic sul primo punto
-   (verde) = chiude il percorso. In disegno il **tasto destro ruota** la vista (Shift + destro sposta) per raggiungere le zone nascoste.
+   (verde) = chiude il percorso. Tra due punti la linea va dritta da un punto all'altro seguendo la
+   superficie (non salta da un triangolo all'altro); per addolcirla usa poi *Modifica* e *Leviga*.
+   Mentre disegni l'anteprima arancione dello stampo resta nascosta: compare quando chiudi il contorno.
+   Il percorso resta anche se passi a un altro strumento (es. Incastri) e poi torni. In disegno il **tasto destro ruota** la vista (Shift + destro sposta) per raggiungere le zone nascoste.
 3. Modalità **Modifica**: trascina un punto · Alt + clic lo elimina · clic sulla superficie ne inserisce uno.
    **Naviga** usa i tasti normali della vista.
    Modalità **Cerchio** (per occhi, bottoni, nasi…): clic sul centro e trascina per il raggio. Il cerchio è
@@ -170,12 +173,12 @@ taglio che non deve essere piana.
    (funzionano anche in *Naviga*, e *Annulla punto* annulla ogni spostamento). Poi regola
    **Larghezza** e **Altezza** (mm) per farne un'ellisse. Hai già disegnato un percorso a mano attorno alla
    zona? **Adatta a cerchio** / **Adatta a ellisse** lo sostituiscono con la forma che meglio lo approssima.
-   **Contorno liscio** (per qualunque forma: bocca, macchia, naso…): quando chiudi un percorso disegnato a
-   mano, il contorno viene ricostruito in automatico con la sua forma generale e proiettato sulla superficie
+   **Contorno liscio** (per qualunque forma: bocca, macchia, naso…): premendolo (o, se attivi *contorno
+   liscio automatico alla chiusura*, quando chiudi un percorso disegnato a mano) il contorno viene ricostruito con la sua forma generale e proiettato sulla superficie
    *visto di fronte*, come il Cerchio. Sui modelli bitorzoluti (amigurumi, modelli fatti con l'IA) il
    percorso a mano segue ogni bozzetto e diventa seghettato, e il taglio verrebbe rifiutato. L'intensità
    (*leggero* conserva più dettagli, come gli angoli della bocca; *forte* arrotonda di più) si sceglie accanto
-   al pulsante **Contorno liscio**, che puoi anche premere a mano. *Annulla punto* torna al percorso
+   al pulsante **Contorno liscio**. L'automatico è spento: il contorno resta sui punti che scegli. *Annulla punto* torna al percorso
    disegnato. Per gli anelli attorno a braccia o collo non si applica: lì usa *Leviga*.
 4. Strumenti del percorso: **Annulla punto**, **Ripeti**, rimuovi ultimo, svuota, **Chiudi percorso** /
    **Riapri**, **Leviga** (addolcisce gli zig-zag), **Ricampiona** (punti equidistanti).
@@ -217,7 +220,7 @@ taglio che non deve essere piana.
 
 **Consigli**: il percorso deve girare completamente attorno alla zona da staccare e non incrociarsi;
 attorno a un foro o a una maniglia (es. un anello) un solo percorso non separa il modello. Percorsi molto
-frastagliati vengono rifiutati: lascia attivo il *contorno liscio automatico*, oppure usa *Cerchio* /
+frastagliati vengono rifiutati: usa *Leviga* o *Contorno liscio*, oppure *Cerchio* /
 *Adatta a ellisse* per le zone tonde e *Leviga* per gli anelli attorno a braccia e collo.
 Attorno a un elemento in rilievo circondato da un solco (es. l'occhio di un amigurumi) la superficie di
 taglio viene fatta scendere in automatico dentro il pezzo, così l'elemento si stacca con una base a

@@ -59,6 +59,9 @@ export class SurfacePathEditor {
   autoSmooth: ContourLevel | null = 'medium';
   /** true se l'ultima chiusura ha reso liscio il contorno in automatico */
   autoSmoothed = false;
+  /** ultimo componente su cui si lavorava (per riprendere il percorso al ritorno) */
+  private lastComponentId: string | null = null;
+  private lastGeometryId: string | null = null;
   private circleCenter: Vec3 | null = null;
   /** maniglia della forma trascinata: centro (sposta) o bordo (allarga/restringe) */
   private shapeDrag: 'move' | 'size' | null = null;
@@ -77,7 +80,15 @@ export class SurfacePathEditor {
   attach(componentId: string | null, geometryId: string | null) {
     if (componentId === this.componentId && geometryId === this.geometryId) return;
     if (this.componentId) this.viewer.setComponentOverlay(this.componentId, 'path', null);
-    const sameComponent = componentId === this.componentId;
+    // dopo un cambio di strumento o una deselezione il percorso resta: si riprende se torna
+    // lo stesso componente (prima veniva cancellato tornando da Incastri, Trasforma, …)
+    const prevId = this.componentId ?? this.lastComponentId;
+    const prevGeo = this.componentId ? this.geometryId : this.lastGeometryId;
+    if (componentId === null && this.componentId) {
+      this.lastComponentId = this.componentId;
+      this.lastGeometryId = this.geometryId;
+    }
+    const sameComponent = componentId !== null && componentId === prevId;
     this.componentId = componentId;
     this.geometryId = geometryId;
     this.query = null;
@@ -87,10 +98,10 @@ export class SurfacePathEditor {
       objs.mesh.geometry.computeBoundingSphere();
       this.radius = objs.mesh.geometry.boundingSphere!.radius;
     }
-    if (sameComponent && this.query && this.points.length) {
+    if (sameComponent && geometryId !== prevGeo && this.query && this.points.length) {
       // stessa parte ma geometria cambiata (es. riparazione): i punti vengono riproiettati
       this.points = this.reproject(this.points);
-    } else if (!sameComponent) {
+    } else if (!sameComponent && componentId !== null) {
       this.points = [];
       this.closed = false;
       this.shape = null;
@@ -99,11 +110,16 @@ export class SurfacePathEditor {
       this.redoStack = [];
     }
     this.viewer.pointerHandler = componentId ? this.handler : null;
+    if (componentId) this.viewer.setToolMouse(this.mode !== 'navigate');
     this.update();
   }
 
   detach() {
-    if (this.componentId) this.viewer.setComponentOverlay(this.componentId, 'path', null);
+    if (this.componentId) {
+      this.viewer.setComponentOverlay(this.componentId, 'path', null);
+      this.lastComponentId = this.componentId;
+      this.lastGeometryId = this.geometryId;
+    }
     this.viewer.pointerHandler = null;
     this.viewer.setToolMouse(false);
     this.viewer.renderer.domElement.style.cursor = '';
@@ -503,7 +519,7 @@ export class SurfacePathEditor {
       return;
     }
     if (!this.points.length) this.projDir = null;
-    this.dense = this.points.length >= 2 ? densifyPath(this.points, this.closed, this.query, undefined, this.projDir ?? undefined) : this.points.slice();
+    this.dense = this.points.length >= 2 ? densifyPath(this.points, this.closed, this.query, undefined, this.projDir ?? 'segment') : this.points.slice();
     const objs = this.viewer.getComponentObjects(this.componentId);
     const group = new Group();
     if (objs) {

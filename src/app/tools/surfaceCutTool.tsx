@@ -39,6 +39,14 @@ interface Zone {
 }
 /** le zone restano anche cambiando strumento */
 let keptZones: Zone[] = [];
+/** anche le impostazioni dello stampo restano cambiando strumento (es. un salto in Incastri) */
+const kept = {
+  method: 'mold' as 'mold' | 'incise',
+  mold: { depth: 2, taper: 0, bevel: 0, gap: 0.15, edgeBevel: 0 },
+  autoSmooth: false,
+  smoothLevel: 'medium' as ContourLevel,
+  customDir: null as { componentId: string; dir: Vec3 } | null,
+};
 
 /** Strumento "Taglio lungo la superficie" (Fase 5). */
 function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
@@ -51,14 +59,14 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
   const [xray, setXray] = useState(false);
   const [checkSI, setCheckSI] = useState(true);
   const [flatBottom, setFlatBottom] = useState(true);
-  const [smoothLevel, setSmoothLevel] = useState<ContourLevel>('medium');
-  const [autoSmooth, setAutoSmooth] = useState(true);
+  const [smoothLevel, setSmoothLevel] = useState<ContourLevel>(kept.smoothLevel);
+  const [autoSmooth, setAutoSmooth] = useState(kept.autoSmooth);
   const [result, setResult] = useState<{ data: SurfaceCutData; created: string[] } | null>(null);
   const [moldResult, setMoldResult] = useState<{ data: MoldCutData; created: string[] } | null>(null);
-  const [method, setMethod] = useState<'mold' | 'incise'>('mold');
-  const [mold, setMold] = useState({ depth: 2, taper: 0, bevel: 0, gap: 0.15, edgeBevel: 0 });
+  const [method, setMethod] = useState<'mold' | 'incise'>(kept.method);
+  const [mold, setMold] = useState(kept.mold);
   /** direzione di taglio fissata dalla vista (spazio locale); null = automatica */
-  const [customDir, setCustomDir] = useState<Vec3 | null>(null);
+  const [customDir, setCustomDir] = useState<Vec3 | null>(() => (kept.customDir && kept.customDir.componentId === selection[0] ? kept.customDir.dir : null));
   const [previewErr, setPreviewErr] = useState<string | null>(null);
   const [rimInfo, setRimInfo] = useState<string | null>(null);
   /** direzione usata dall'anteprima: il taglio usa esattamente quella */
@@ -74,6 +82,10 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
   }, [queued]);
   const [error, setError] = useState<string | null>(null);
   const c = selection.length === 1 ? components.find((x) => x.id === selection[0]) : undefined;
+  useEffect(() => {
+    Object.assign(kept, { method, mold, autoSmooth, smoothLevel });
+    if (c) kept.customDir = customDir ? { componentId: c.id, dir: customDir } : null;
+  }, [method, mold, autoSmooth, smoothLevel, customDir, c?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!editor || editor.viewer !== ctx.viewer) editor = new SurfacePathEditor(ctx.viewer);
   const ed = editor;
@@ -178,7 +190,8 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
     const dense = ed.getDense();
     // con la bozza visibile l'anteprima arancione si nasconde ma la direzione resta quella della bozza
     if (draft) return clear(), clear;
-    if (method !== 'mold' || dense.length < 2 || (!ed.closed && ed.mode === 'draw' && dense.length < 2)) {
+    // mentre si segnano i punti l'anteprima non si mostra: coprirebbe il contorno che si sta disegnando
+    if (method !== 'mold' || dense.length < 2 || (!ed.closed && ed.mode === 'draw')) {
       moldDirRef.current = null;
       setHasMoldDir(false);
       setPreviewErr(null);

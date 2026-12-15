@@ -13,10 +13,14 @@ import type { SurfaceQuery } from './surfaceQuery';
  * punto medio sulla superficie, finché i tratti sono più corti di `targetLen`.
  * Il risultato è la polilinea che viene mostrata in anteprima e inviata al motore.
  */
-export function densifyPath(ctrl: SurfacePoint[], closed: boolean, q: SurfaceQuery, targetLen = q.meanEdgeLength * 1.5, along?: Vec3): SurfacePoint[] {
+export function densifyPath(ctrl: SurfacePoint[], closed: boolean, q: SurfaceQuery, targetLen = q.meanEdgeLength * 1.5, along?: Vec3 | 'segment'): SurfacePoint[] {
   const out: SurfacePoint[] = [];
   const n = ctrl.length;
   const segs = closed ? n : n - 1;
+  // 'segment': ogni tratto ha la sua direzione fissa (media delle normali agli estremi, resa
+  // perpendicolare al tratto) → il tratto è la sezione della superficie con un piano che passa
+  // per i due punti: segue i punti scelti invece di "saltare" da un triangolo all'altro
+  let segDir: Vec3 | undefined = along === 'segment' ? undefined : along;
   const rec = (a: SurfacePoint, b: SurfacePoint, depth: number) => {
     if (depth > 14 || dist(a.position, b.position) <= targetLen) {
       out.push(b);
@@ -25,7 +29,7 @@ export function densifyPath(ctrl: SurfacePoint[], closed: boolean, q: SurfaceQue
     // con `along` (contorni proiettati: cerchio, contorno liscio) il punto medio è proiettato
     // lungo quella direzione: niente salti laterali sui bozzetti della superficie
     const mid = lerp(a.position, b.position, 0.5);
-    const m = (along && alongHit(mid, along, q, dist(a.position, b.position) + q.meanEdgeLength * 4)) || q.closestPoint(mid);
+    const m = (segDir && alongHit(mid, segDir, q, dist(a.position, b.position) + q.meanEdgeLength * 4)) || q.closestPoint(mid);
     if (!m) {
       out.push(b);
       return;
@@ -36,9 +40,32 @@ export function densifyPath(ctrl: SurfacePoint[], closed: boolean, q: SurfaceQue
   };
   if (n === 0) return out;
   out.push(ctrl[0]);
-  for (let i = 0; i < segs; i++) rec(ctrl[i], ctrl[(i + 1) % n], 0);
+  for (let i = 0; i < segs; i++) {
+    const a = ctrl[i], b = ctrl[(i + 1) % n];
+    if (along === 'segment') segDir = chordNormal(a, b, q);
+    rec(a, b, 0);
+  }
   if (closed) out.pop(); // l'ultimo coincide con il primo
   return out;
+}
+
+/** Direzione di proiezione di un tratto: normali medie agli estremi, senza la componente lungo il tratto. */
+function chordNormal(a: SurfacePoint, b: SurfacePoint, q: SurfaceQuery): Vec3 | undefined {
+  const na = q.closestPoint(a.position)?.normal;
+  const nb = q.closestPoint(b.position)?.normal;
+  if (!na || !nb) return undefined;
+  const n: Vec3 = [na[0] + nb[0], na[1] + nb[1], na[2] + nb[2]];
+  const L = dist(a.position, b.position);
+  if (L > 0) {
+    const t: Vec3 = [(b.position[0] - a.position[0]) / L, (b.position[1] - a.position[1]) / L, (b.position[2] - a.position[2]) / L];
+    const k = n[0] * t[0] + n[1] * t[1] + n[2] * t[2];
+    n[0] -= k * t[0];
+    n[1] -= k * t[1];
+    n[2] -= k * t[2];
+  }
+  const l = Math.hypot(n[0], n[1], n[2]);
+  // spigolo vivo (normali opposte): si torna al punto più vicino
+  return l > 0.2 ? [n[0] / l, n[1] / l, n[2] / l] : undefined;
 }
 
 /** Punto di superficie lungo ±dir più vicino a p (null se nessuno entro maxDist). */
