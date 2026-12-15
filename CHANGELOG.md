@@ -15,6 +15,8 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+## [1.10.1] – 2026-12-15
+
 ### Modificato
 - Taglio lungo la superficie: tra due punti scelti la linea va dritta da un punto all'altro (sezione della
   superficie con un piano per i due punti) invece di seguire i triangoli; il contorno non è più frastagliato.
