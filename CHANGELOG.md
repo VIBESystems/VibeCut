@@ -15,6 +15,8 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+## [1.11.0] – 2026-12-15
+
 ### Aggiunto
 - Taglio a stampo: nella bozza si sceglie **Dopo il taglio**: pezzo libero oppure perno tondo, a D o a L
   (visibile in giallo nella bozza); Approva crea taglio e perni insieme.
