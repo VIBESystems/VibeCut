@@ -21,6 +21,8 @@ export function densifyPath(ctrl: SurfacePoint[], closed: boolean, q: SurfaceQue
   // perpendicolare al tratto) → il tratto è la sezione della superficie con un piano che passa
   // per i due punti: segue i punti scelti invece di "saltare" da un triangolo all'altro
   let segDir: Vec3 | undefined = along === 'segment' ? undefined : along;
+  // punto messo a mano: direzione della vista con cui è stato scelto → il tratto è dritto sullo schermo
+  let fromView = false;
   const rec = (a: SurfacePoint, b: SurfacePoint, depth: number) => {
     if (depth > 14 || dist(a.position, b.position) <= targetLen) {
       out.push(b);
@@ -29,7 +31,8 @@ export function densifyPath(ctrl: SurfacePoint[], closed: boolean, q: SurfaceQue
     // con `along` (contorni proiettati: cerchio, contorno liscio) il punto medio è proiettato
     // lungo quella direzione: niente salti laterali sui bozzetti della superficie
     const mid = lerp(a.position, b.position, 0.5);
-    const m = (segDir && alongHit(mid, segDir, q, dist(a.position, b.position) + q.meanEdgeLength * 4)) || q.closestPoint(mid);
+    const L = dist(a.position, b.position) + q.meanEdgeLength * 4;
+    const m = (segDir && (fromView ? frontHit(mid, segDir, q, L) : alongHit(mid, segDir, q, L))) || q.closestPoint(mid);
     if (!m) {
       out.push(b);
       return;
@@ -42,11 +45,43 @@ export function densifyPath(ctrl: SurfacePoint[], closed: boolean, q: SurfaceQue
   out.push(ctrl[0]);
   for (let i = 0; i < segs; i++) {
     const a = ctrl[i], b = ctrl[(i + 1) % n];
-    if (along === 'segment') segDir = chordNormal(a, b, q);
+    if (along === 'segment') {
+      const v = (b as ViewPoint).view ?? (a as ViewPoint).view;
+      fromView = !!v;
+      segDir = v ? perpTo(v, a, b) : chordNormal(a, b, q);
+    }
     rec(a, b, 0);
   }
   if (closed) out.pop(); // l'ultimo coincide con il primo
   return out;
+}
+
+/** Punto di controllo con la direzione della vista (verso l'osservatore) di quando è stato messo. */
+export type ViewPoint = SurfacePoint & { view?: Vec3 };
+
+/** `v` senza la componente lungo il tratto a→b (unitario), undefined se quasi parallelo. */
+function perpTo(v: Vec3, a: SurfacePoint, b: SurfacePoint): Vec3 | undefined {
+  const n: Vec3 = [v[0], v[1], v[2]];
+  const L = dist(a.position, b.position);
+  if (L > 0) {
+    const t: Vec3 = [(b.position[0] - a.position[0]) / L, (b.position[1] - a.position[1]) / L, (b.position[2] - a.position[2]) / L];
+    const k = n[0] * t[0] + n[1] * t[1] + n[2] * t[2];
+    n[0] -= k * t[0];
+    n[1] -= k * t[1];
+    n[2] -= k * t[2];
+  }
+  const l = Math.hypot(n[0], n[1], n[2]);
+  return l > 0.2 ? [n[0] / l, n[1] / l, n[2] / l] : undefined;
+}
+
+/**
+ * Punto VISIBILE dall'osservatore sulla retta per p lungo dir: il raggio parte dal lato
+ * dell'osservatore e si prende la prima superficie incontrata (come il clic sullo schermo).
+ */
+function frontHit(p: Vec3, dir: Vec3, q: SurfaceQuery, reach: number): SurfacePoint | null {
+  const o: Vec3 = [p[0] + dir[0] * reach, p[1] + dir[1] * reach, p[2] + dir[2] * reach];
+  const h = q.raycast(o, [-dir[0], -dir[1], -dir[2]], reach * 2);
+  return h ? { position: h.position, faceIndex: h.faceIndex } : null;
 }
 
 /** Direzione di proiezione di un tratto: normali medie agli estremi, senza la componente lungo il tratto. */

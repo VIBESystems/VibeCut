@@ -15,6 +15,11 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+### Corretto
+- Disegna: il tratto tra due punti scelti segue la vista con cui hai messo il punto (resta dritto come lo
+  vedi sullo schermo e prende la superficie visibile); prima, guardando il modello di sbieco, la linea piegava
+  seguendo i triangoli.
+
 ## [1.11.0] – 2026-12-15
 
 ### Aggiunto

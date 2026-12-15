@@ -4,6 +4,7 @@
 
 | Data | Versione | Modifica |
 |---|---|---|
+| 2026-12-15 | 1.11.1 | `densifyPath(…, 'segment')`: i punti scelti a mano portano `view` (direzione verso l'osservatore al clic, `ViewPoint` in `pathOps.ts`): il tratto è la sezione col piano che contiene la vista, preso sulla superficie visibile (`frontHit`); senza `view` (Leviga, Ricampiona, percorsi vecchi) restano le normali medie. |
 | 2026-12-15 | 1.11.0 | Incastri `shape: 'lkey'` (`LKEY_ARM`, `lkeyRing`, loft esatto per tratto; dettagli in `GEOMETRY-ENGINE.md`); perno dalla bozza del taglio a stampo (`src/app/tools/moldPins.ts`: `PinChoice`, `pinParams`, `pinPlacements`; `applyConnectors` dopo `moldCut`); anteprima dello stampo solo con `showMold` o durante B / N, zone in coda come contorno; test `test:connectors` (perno a L) e `test:moldcut` (perno dalla bozza). |
 | 2026-12-15 | 1.10.1 | `densifyPath(…, 'segment')`: ogni tratto proiettato lungo una direzione fissa (normali medie agli estremi, perpendicolare al tratto) → sezione piana tra i punti, usata da `SurfacePathEditor` per i percorsi liberi (i test del motore usano ancora il punto più vicino); `SurfacePathEditor` conserva il percorso dopo `detach`/deselezione (`lastComponentId`); impostazioni dello stampo conservate tra strumenti (`kept` in `surfaceCutTool.tsx`). |
 | 2026-12-15 | 1.10.0 | Taglio a stampo: `edgeBevel` / `buildEdgeGroove` / `removedByEdge`, `buildMoldPreview` (anteprima senza parte esterna), `effectiveBevels`, `MoldFrame.hs`, `inset` con offset negativo (dettagli in `GEOMETRY-ENGINE.md`, 1.10.0); regolazione degli smussi col mouse (tasti B / N) in `surfaceCutTool.tsx`. |
@@ -194,6 +195,9 @@ perché una sequenza di aggiornamenti riavvia il servizio più volte in pochi se
 ---
 
 ## Changelog dell'applicazione
+
+### 1.11.1 – 2026-12-15
+- Corretto: in Disegna il tratto tra due punti resta dritto come visto al momento del clic (prima piegava seguendo i triangoli guardando di sbieco).
 
 ### 1.11.0 – 2026-12-15
 - Aggiunto: scelta nella bozza del taglio a stampo tra pezzo libero e perno tondo / a D / a L, creato all'approvazione; perno a L negli Incastri.

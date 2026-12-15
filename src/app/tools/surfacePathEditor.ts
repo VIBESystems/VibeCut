@@ -132,7 +132,7 @@ export class SurfacePathEditor {
     if (!this.query) return points;
     return points.map((p) => {
       const h = this.query!.closestPoint(p.position);
-      return h ? { position: h.position, faceIndex: h.faceIndex } : p;
+      return h ? { ...p, position: h.position, faceIndex: h.faceIndex } : p;
     });
   }
 
@@ -373,7 +373,10 @@ export class SurfacePathEditor {
   private pick(e: PointerEvent): SurfacePoint | null {
     if (!this.componentId) return null;
     const h = this.viewer.pick(e.clientX, e.clientY, this.componentId);
-    return h ? { position: [h.localPoint.x, h.localPoint.y, h.localPoint.z], faceIndex: h.faceIndex } : null;
+    if (!h) return null;
+    const position: Vec3 = [h.localPoint.x, h.localPoint.y, h.localPoint.z];
+    // la vista del momento: il tratto che arriva a questo punto resta dritto come lo vedi sullo schermo
+    return { position, faceIndex: h.faceIndex, view: this.viewDir(position) } as SurfacePoint;
   }
 
   /** Posizioni delle maniglie della forma: centro sulla superficie e primo punto del bordo (asse u). */

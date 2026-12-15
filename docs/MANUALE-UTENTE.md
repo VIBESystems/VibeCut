@@ -160,8 +160,8 @@ taglio che non deve essere piana.
 
 1. Seleziona **un** componente e scegli **Taglio lungo la superficie**.
 2. Modalità **Disegna**: clic = aggiunge un punto · clic e trascina = mano libera · clic sul primo punto
-   (verde) = chiude il percorso. Tra due punti la linea va dritta da un punto all'altro seguendo la
-   superficie (non salta da un triangolo all'altro); per addolcirla usa poi *Modifica* e *Leviga*.
+   (verde) = chiude il percorso. Tra due punti la linea va dritta da un punto all'altro **come la vedi
+   sullo schermo** nel momento in cui metti il punto (segue la superficie visibile, non i triangoli); per addolcirla usa poi *Modifica* e *Leviga*.
    Mentre disegni l'anteprima arancione dello stampo resta nascosta: compare quando chiudi il contorno.
    Il percorso resta anche se passi a un altro strumento (es. Incastri) e poi torni. In disegno il **tasto destro ruota** la vista (Shift + destro sposta) per raggiungere le zone nascoste.
 3. Modalità **Modifica**: trascina un punto · Alt + clic lo elimina · clic sulla superficie ne inserisce uno.
