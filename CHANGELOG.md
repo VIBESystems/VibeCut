@@ -15,6 +15,15 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+### Aggiunto
+- Taglio a stampo: nella bozza si sceglie **Dopo il taglio**: pezzo libero oppure perno tondo, a D o a L
+  (visibile in giallo nella bozza); Approva crea taglio e perni insieme.
+- Incastri: **perno a L** (sezione a L, non ruota nella sede).
+
+### Modificato
+- Lo stampo arancione non si mostra più alla chiusura del contorno: compare mentre si regolano gli smussi
+  (B / N) o con la casella *mostra lo stampo*; le zone in elenco si vedono come contorno.
+
 ## [1.10.1] – 2026-12-15
 
 ### Modificato

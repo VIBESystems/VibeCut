@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ShapeUtils, BufferGeometry, CanvasTexture, Euler, Float32BufferAttribute, Group, Line, LineBasicMaterial, Matrix4, Mesh, MeshStandardMaterial, PerspectiveCamera, Quaternion, Sprite, SpriteMaterial, Vector2, Vector3 } from 'three';
-import { connectorFrame, DKEY_CUT, extensionProfile, footprintRadius, taperScale, validateParams, type ConnectorParams, type ConnectorPlacement } from '../../engine/connectors';
+import { connectorFrame, DKEY_CUT, extensionProfile, LKEY_ARM, lkeyRing, footprintRadius, taperScale, validateParams, type ConnectorParams, type ConnectorPlacement } from '../../engine/connectors';
 import { autoLayout, clearanceAt } from '../../engine/connectorPlacement';
 import { makeFitTest } from './connectorFit';
 import type { Vec3 } from '../../engine/types';
@@ -82,13 +82,14 @@ function profileGeometry(p: ConnectorParams, grow: number, z0: number, z1: numbe
   const zs = [z0, z1];
   if ((p.taper ?? 0) > 0 && p.shape !== 'cone') zs.push((p.height * (p.taperStart ?? 50)) / 100, p.height);
   const levels = [...new Set(zs.filter((z) => z >= z0 && z <= z1).sort((x, y) => x - y))];
-  const n = p.shape === 'rect' ? 4 : p.shape === 'polygon' ? Math.round(p.sides) : 32;
+  const n = p.shape === 'rect' ? 4 : p.shape === 'lkey' ? 6 : p.shape === 'polygon' ? Math.round(p.sides) : 32;
   const ring = (z: number): [number, number][] => {
     const k = taperScale(p, z);
     if (p.shape === 'rect') {
       const hx = (p.width * k) / 2 + grow, hy = (p.depth * k) / 2 + grow;
       return [[hx, hy], [-hx, hy], [-hx, -hy], [hx, -hy]];
     }
+    if (p.shape === 'lkey') return lkeyRing((p.diameter / 2) * k, LKEY_ARM * p.diameter * k, grow);
     const r = p.shape === 'cone' ? p.diameter / 2 + ((p.tipDiameter - p.diameter) / 2) * ((z + p.baseDepth) / (p.baseDepth + p.height)) + grow : (p.diameter / 2) * k + grow;
     // perno a D: i punti oltre il lato piatto vengono riportati sul piatto
     const flat = p.shape === 'dkey' ? r - DKEY_CUT * (p.diameter / 2) * k : Infinity;
@@ -756,6 +757,7 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
           <option value="cone">perno conico</option>
           <option value="rect">perno rettangolare</option>
           <option value="dkey">perno a D (non ruota)</option>
+          <option value="lkey">perno a L (non ruota)</option>
           <option value="polygon">personalizzato (poligono)</option>
           <option value="extension">prolungamento del pezzo tagliato</option>
         </select>
@@ -802,7 +804,7 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
             {num('Profondità sezione', 'depth')}
           </>
         ) : (
-          num(params.shape === 'cone' ? 'Diametro base' : 'Diametro', 'diameter')
+          num(params.shape === 'cone' ? 'Diametro base' : params.shape === 'lkey' ? 'Lato della L' : 'Diametro', 'diameter')
         )}
         {params.shape === 'cone' && num('Diametro punta', 'tipDiameter')}
         {params.shape === 'polygon' && num('Lati', 'sides', 1, 3)}
@@ -821,7 +823,7 @@ function ConnectorPanel({ ctx }: { ctx: ToolContext }) {
             )}
           </>
         )}
-        {(params.shape === 'rect' || params.shape === 'polygon' || params.shape === 'dkey') && num('Rotazione (°)', 'rotation', 15, -360)}
+        {(params.shape === 'rect' || params.shape === 'polygon' || params.shape === 'dkey' || params.shape === 'lkey') && num('Rotazione (°)', 'rotation', 15, -360)}
       </div>
       {!isExt && <p className="hint">Trascina le maniglie arancioni sui perni per allargarli o restringerli.</p>}
       <h3>Tolleranze (mm)</h3>

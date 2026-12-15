@@ -260,6 +260,17 @@ per vicinanza (tolleranza 2%). Test: manichino 75 098 → 18 774 triangoli, volu
 **Perno a D** (`connectors.ts`, `shape: 'dkey'`): sezione = cerchio ∩ semipiano a `DKEY_CUT` = ½ raggio nominale
 dal bordo (il gioco sposta anche il lato piatto), estrusione con scala per la rastremazione.
 
+**Perno a L** (1.11.0, `shape: 'lkey'`): sezione = quadrato di lato `diameter` con le braccia spesse
+`LKEY_ARM` = 0,4·lato (`lkeyRing(h, t, g)`: esagono antiorario, offset esatto `g` a spigoli vivi, stellato
+rispetto al vertice esterno). Ogni tratto (smussi, rastremazione) è un loft tra gli anelli esatti alle due
+quote, costruito come mesh Manifold: gioco costante su tutta l'altezza. Test: sede = ((2h+2g)² − (2h−t)²)·(h+tolP)
+(54,74 mm³ per lato 4, gioco 0,15, altezza 4 + 0,3).
+
+**Perno dalla bozza del taglio a stampo** (1.11.0, `src/app/tools/moldPins.ts`): maschio sul pezzo, sede nella
+parte principale, asse = −normale della faccia di taglio (che va dalla sede al pezzo), radice di 1 mm (il pezzo
+è sottile), posizioni da `autoLayout` (1 perno a D/L, 1–3 cilindrici); applicato con `applyConnectors` dopo il
+taglio. Test in `test:moldcut`: occhio con profondità 2 e gioco 0,15, perni tondo/D/L validi.
+
 ### Altri moduli del motore (Fasi 3–8)
 | Modulo | Funzione |
 |---|---|

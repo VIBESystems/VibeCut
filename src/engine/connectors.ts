@@ -16,8 +16,11 @@ import type { IndexedMesh, Vec3 } from './types';
  * Smussi: in punta al perno e all'imbocco delle sedi (invito).
  * Le tolleranze sono sempre quelle impostate dall'utente: nessun valore imposto.
  */
-/** 'dkey' (1.9.0): cilindro con un lato piatto (sezione a D), non ruota nella sede. */
-export type ConnectorShape = 'cylinder' | 'cone' | 'rect' | 'polygon' | 'extension' | 'dkey';
+/**
+ * 'dkey' (1.9.0): cilindro con un lato piatto (sezione a D), non ruota nella sede.
+ * 'lkey' (1.11.0): sezione a L (lato = diametro, braccia spesse LKEY_ARM·diametro), non ruota.
+ */
+export type ConnectorShape = 'cylinder' | 'cone' | 'rect' | 'polygon' | 'extension' | 'dkey' | 'lkey';
 export type ConnectorMode = 'malefemale' | 'dowel';
 
 export interface ConnectorParams {
@@ -114,7 +117,7 @@ export function footprintRadius(p: ConnectorParams): number {
     for (const poly of p.profile ?? []) for (const [x, y] of poly) m = Math.max(m, Math.hypot(x, y));
     return m + p.tolerance;
   }
-  const r = p.shape === 'rect' ? Math.hypot(p.width, p.depth) / 2 : p.diameter / 2;
+  const r = p.shape === 'rect' ? Math.hypot(p.width, p.depth) / 2 : p.shape === 'lkey' ? (p.diameter / 2) * Math.SQRT2 : p.diameter / 2;
   return r + p.tolerance + p.chamfer;
 }
 
@@ -158,7 +161,7 @@ export function validateParams(p: ConnectorParams): string[] {
   if (!(p.chamfer >= 0)) e.push('Lo smusso non può essere negativo.');
   if (p.taper !== undefined && !(p.taper >= 0 && p.taper <= 60)) e.push('La rastremazione deve essere tra 0 e 60%.');
   if (p.taperStart !== undefined && !(p.taperStart >= 0 && p.taperStart < 100)) e.push("L'inizio della rastremazione deve essere tra 0 e 99% dell'altezza.");
-  const minSize = (p.shape === 'rect' ? Math.min(p.width, p.depth) : p.shape === 'cone' ? p.tipDiameter : p.diameter) * taperScale(p, p.height);
+  const minSize = (p.shape === 'rect' ? Math.min(p.width, p.depth) : p.shape === 'cone' ? p.tipDiameter : p.shape === 'lkey' ? p.diameter * LKEY_ARM : p.diameter) * taperScale(p, p.height);
   if (p.chamfer * 2 >= minSize) e.push('Lo smusso è troppo grande rispetto alla sezione del perno.');
   if (p.chamfer >= p.height) e.push('Lo smusso è maggiore dell\'altezza del perno.');
   return e;
@@ -174,6 +177,18 @@ export function connectorFrame(pl: ConnectorPlacement, rotationDeg: number): Mat
 
 /** Profondità del lato piatto del perno a D, in frazione del raggio. */
 export const DKEY_CUT = 0.5;
+/** Spessore delle braccia del perno a L, in frazione del lato (diametro). */
+export const LKEY_ARM = 0.4;
+
+/**
+ * Contorno (antiorario) della sezione a L: quadrato di lato `2h` centrato nell'origine, braccia
+ * spesse `t` lungo il lato inferiore e sinistro, allargato di `g` per lato (spigoli vivi: è
+ * l'offset esatto del poligono). Stellato rispetto al vertice 0: si triangola a ventaglio.
+ */
+export function lkeyRing(h: number, t: number, g: number): [number, number][] {
+  const o = h + g, c = -h + t + g;
+  return [[-o, -o], [o, -o], [o, c], [c, c], [c, o], [-o, o]];
+}
 
 /**
  * Solido del perno o della sede nel sistema locale: sezione `grow` più grande
@@ -206,6 +221,25 @@ function profileSolid(w: ManifoldWasm, p: ConnectorParams, grow: number, z0: num
       cs.delete();
       parts.push(ex.translate([0, 0, za]));
       ex.delete();
+    } else if (p.shape === 'lkey') {
+      // sezione a L: anelli esatti alle due quote (rastremazione e smussi) uniti da un loft
+      const ring = (z: number, s: number) => {
+        const k = taperScale(p, z);
+        return lkeyRing((p.diameter / 2) * k, LKEY_ARM * p.diameter * k, grow - s);
+      };
+      const A = ring(za, sa), B = ring(zb, sb);
+      const n = A.length;
+      const vp = new Float32Array(n * 2 * 3);
+      A.forEach(([x, y], i) => vp.set([x, y, za], 3 * i));
+      B.forEach(([x, y], i) => vp.set([x, y, zb], 3 * (n + i)));
+      const tv: number[] = [];
+      for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n;
+        tv.push(i, j, n + j, i, n + j, n + i);
+      }
+      for (let i = 1; i + 1 < n; i++) tv.push(0, i + 1, i, n, n + i, n + i + 1);
+      const mesh = new w.Mesh({ numProp: 3, vertProperties: vp, triVerts: new Uint32Array(tv) });
+      parts.push(new w.Manifold(mesh) as M);
     } else if (p.shape === 'dkey') {
       // sezione a D: cerchio tagliato da un lato piatto a metà raggio (nominale) dal bordo; il
       // gioco sposta anche il piatto (gioco costante). Estrusione con scala per la rastremazione.

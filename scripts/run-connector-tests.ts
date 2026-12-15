@@ -201,6 +201,16 @@ await T.step('1.9.0 – perno a D (non ruota): sede = segmento circolare + gioco
   return out.join(' · ');
 });
 
+await T.step('1.11.0 – perno a L (non ruota): sede = L allargata del gioco (±3%), anche rastremato, smussato e separato', async () => {
+  // L di lato 2h con braccia t, allargata di g: (2h+2g)² − (2h−t)²
+  const h = 2, t = 0.4 * 4, g = 0.15;
+  const exp = ((2 * h + 2 * g) ** 2 - (2 * h - t) ** 2) * (4 + 0.3);
+  const out = [await shapeCase('perno a L', { ...base, shape: 'lkey', diameter: 4, chamfer: 0, rotation: 30 }, exp)];
+  out.push(await shapeCase('perno a L rastremato e smussato', { ...base, shape: 'lkey', diameter: 4, chamfer: 0.2, taper: 20 }));
+  out.push(await shapeCase('perno a L separato', { ...base, shape: 'lkey', mode: 'dowel', diameter: 4, chamfer: 0.2 }));
+  return out.join(' · ');
+});
+
 // rastremazione: sezione piena fino a metà altezza, poi restringimento lineare fino all'80% in punta;
 // la sede segue lo stesso profilo + gioco (oltre la punta resta la sezione della punta)
 const frustum = (h: number, R: number, r: number) => (Math.PI * h * (R * R + R * r + r * r)) / 3;

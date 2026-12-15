@@ -1,7 +1,9 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
-import { DoubleSide, EdgesGeometry, Group, LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial, MeshStandardMaterial, BufferGeometry, BufferAttribute, Box3, Vector3 } from 'three';
+import { DoubleSide, EdgesGeometry, Group, Line, Vector2, LineBasicMaterial, LineSegments, Mesh, Shape, ExtrudeGeometry, MeshBasicMaterial, MeshStandardMaterial, BufferGeometry, BufferAttribute, Box3, Vector3 } from 'three';
 import type { GeometryPayload } from '../../worker/protocol';
 import { buildEdgeGroove, buildMoldMesh, buildMoldPreview, effectiveBevels, type MoldCutParams } from '../../engine/moldCut';
+import { connectorFrame, DKEY_CUT, LKEY_ARM, lkeyRing, type ConnectorParams, type ConnectorPlacement } from '../../engine/connectors';
+import { pinParams, pinPlacements, type PinChoice } from './moldPins';
 import type { SurfacePoint, Vec3 } from '../../engine/types';
 import type { MoldCutData } from '../../model/moldCutOps';
 import type { SurfaceCutData } from '../../model/surfaceCutOps';
@@ -46,6 +48,9 @@ const kept = {
   autoSmooth: false,
   smoothLevel: 'medium' as ContourLevel,
   customDir: null as { componentId: string; dir: Vec3 } | null,
+  /** anteprima arancione dello stampo sempre visibile (di serie solo durante la regolazione B / N) */
+  showMold: false,
+  pin: { kind: 'none', diameter: 3, height: 3, tolerance: 0.15 } as PinChoice,
 };
 
 /** Strumento "Taglio lungo la superficie" (Fase 5). */
@@ -73,7 +78,10 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
   const moldDirRef = useRef<Vec3 | null>(null);
   const [hasMoldDir, setHasMoldDir] = useState(false);
   /** bozza: taglio calcolato ma non applicato (Approva / Torna a modificare) */
-  const [draft, setDraft] = useState<{ componentId: string; sig: string; data: MoldCutData } | null>(null);
+  const [draft, setDraft] = useState<{ componentId: string; sig: string; data: MoldCutData; geoms: GeometryPayload[]; list: MoldCutParams[] } | null>(null);
+  const [showMold, setShowMold] = useState(kept.showMold);
+  const [pinNotes, setPinNotes] = useState<string[]>([]);
+  const [pin, setPin] = useState<PinChoice>(kept.pin);
   const [building, setBuilding] = useState(false);
   /** zone già pronte da tagliare insieme a quella corrente (stesso componente) */
   const [queued, setQueued] = useState<Zone[]>(keptZones);
@@ -83,9 +91,9 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
   const [error, setError] = useState<string | null>(null);
   const c = selection.length === 1 ? components.find((x) => x.id === selection[0]) : undefined;
   useEffect(() => {
-    Object.assign(kept, { method, mold, autoSmooth, smoothLevel });
+    Object.assign(kept, { method, mold, autoSmooth, smoothLevel, showMold, pin });
     if (c) kept.customDir = customDir ? { componentId: c.id, dir: customDir } : null;
-  }, [method, mold, autoSmooth, smoothLevel, customDir, c?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [method, mold, autoSmooth, smoothLevel, showMold, pin, customDir, c?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!editor || editor.viewer !== ctx.viewer) editor = new SurfacePathEditor(ctx.viewer);
   const ed = editor;
@@ -190,6 +198,9 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
     const dense = ed.getDense();
     // con la bozza visibile l'anteprima arancione si nasconde ma la direzione resta quella della bozza
     if (draft) return clear(), clear;
+    // lo stampo arancione si mostra solo se richiesto o mentre si regolano gli smussi (B / N);
+    // la direzione viene comunque calcolata (serve alla bozza e al taglio)
+    const visible = showMold || !!adjusting;
     // mentre si segnano i punti l'anteprima non si mostra: coprirebbe il contorno che si sta disegnando
     if (method !== 'mold' || dense.length < 2 || (!ed.closed && ed.mode === 'draw')) {
       moldDirRef.current = null;
@@ -217,14 +228,15 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
     try {
       const params: MoldCutParams = { outline: pts, open: !ed.closed, direction: dir, ...mold };
       const grp = ed.closed ? moldPreviewObject(params, minStep(), false) : openLinePreview(objs.mesh.geometry, params, minStep());
-      ctx.viewer.setComponentOverlay(id, 'moldPreview', grp);
+      if (visible) ctx.viewer.setComponentOverlay(id, 'moldPreview', grp);
+      else clear();
       setPreviewErr(null);
     } catch (e) {
       setPreviewErr((e as Error).message);
       clear();
     }
     return clear;
-  }, [ctx, ed, c?.id, c?.geometryId, method, mold, customDir, rev, viewRev, !!draft]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ctx, ed, c?.id, c?.geometryId, method, mold, customDir, rev, viewRev, !!draft, showMold, adjusting]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // anteprima dei contorni messi da parte (stesso stampo, più chiaro)
   const myQueue = queued.filter((q) => q.componentId === c?.id && q.geometryId === c?.geometryId);
@@ -237,19 +249,24 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
     const grp = new Group();
     for (const q of myQueue) {
       try {
-        grp.add(moldPreviewObject(q.params, minStep(), true));
+        // senza anteprima dello stampo resta solo il contorno della zona
+        grp.add(showMold ? moldPreviewObject(q.params, minStep(), true) : outlineLine(q.params.outline));
       } catch {
         /* contorno già verificato quando è stato aggiunto */
       }
     }
     ctx.viewer.setComponentOverlay(id, 'moldQueue', grp);
     return clear;
-  }, [ctx, c?.id, c?.geometryId, method, queued, !!draft]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ctx, c?.id, c?.geometryId, method, queued, !!draft, showMold]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // la bozza vale solo per i parametri con cui è stata costruita
   useEffect(() => {
     if (draft && (draft.componentId !== c?.id || method !== 'mold' || draftSig() !== draft.sig)) discardDraft();
   }); // eslint-disable-line react-hooks/exhaustive-deps
+  // perno scelto nella bozza: si ridisegna sopra i pezzi senza ricalcolare il taglio
+  useEffect(() => {
+    if (draft) showDraft(draft.componentId, draft.geoms, draft.data, draft.list);
+  }, [pin]); // eslint-disable-line react-hooks/exhaustive-deps
   const draftRef = useRef(draft);
   draftRef.current = draft;
   useEffect(() => () => hideDraft(draftRef.current?.componentId), []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -362,6 +379,14 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
       m.raycast = () => {};
       m.position.copy(offsets[i]);
       grp.add(m);
+      // perno scelto: si vede sul pezzo (giallo), già nella posizione in cui verrà creato
+      const cf = !d.open && i !== mainIdx ? d.cutFaces?.[i] : undefined;
+      if (cf && pin.kind !== 'none') {
+        const lay = pinPlacements(cf, pin);
+        const pins = pinGhost(lay.points, lay.axis, pinParams(pin));
+        pins.position.copy(offsets[i]);
+        grp.add(pins);
+      }
     });
     ctx.viewer.setComponentOverlay(id, 'moldDraft', grp);
   };
@@ -387,7 +412,7 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
       const d = res.data as unknown as MoldCutData;
       hideDraft(draft?.componentId);
       showDraft(c.id, res.geometries, d, list);
-      setDraft({ componentId: c.id, sig: draftSig(), data: d });
+      setDraft({ componentId: c.id, sig: draftSig(), data: d, geoms: res.geometries, list });
     } catch (e) {
       setError((e as Error).message);
       sceneStore.notify('error', `Bozza del taglio: ${(e as Error).message}`);
@@ -405,9 +430,26 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
     if (!list.length) return;
     const r = await ctx.models.moldCut(c.id, list[0], ed.points, list.slice(1));
     if (r) {
-      setMoldResult({ data: r.data as unknown as MoldCutData, created: r.created });
+      const d = r.data as unknown as MoldCutData;
+      setMoldResult({ data: d, created: r.created });
       setQueued((q) => q.filter((x) => x.componentId !== c.id));
       ed.setMode('navigate');
+      // perno scelto nella bozza: sul fondo di ogni pezzo, dentro la sede della parte principale
+      if (pin.kind !== 'none' && !d.open) {
+        const main = r.created[r.created.length - 1];
+        const notes: string[] = [];
+        for (let i = 0; i < d.pieceCount; i++) {
+          const cf = d.cutFaces[i];
+          const lay = cf ? pinPlacements(cf, pin) : null;
+          if (!lay || !lay.points.length) {
+            notes.push(`${d.names[i]}: nessun perno, il fondo è troppo piccolo per un perno di ${fmt(pin.diameter, 1)} mm (usa Incastri con un perno più piccolo).`);
+            continue;
+          }
+          const ok = await ctx.models.applyConnectors(r.created[i], main, lay.points.map((p) => ({ point: p, axis: lay.axis })), pinParams(pin));
+          if (!ok) notes.push(`${d.names[i]}: perno non creato (${ctx.models.lastError ?? 'errore'}).`);
+        }
+        setPinNotes(notes);
+      } else setPinNotes([]);
     } else setError(ctx.models.lastError);
   };
   const useViewDir = () => {
@@ -511,6 +553,7 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
                       </li>
                     ))}
                   </ul>
+                  {!draft.data.open && <PinPicker pin={pin} setPin={setPin} />}
                   <div className="btn-row">
                     <button className="btn primary" disabled={busy} onClick={runMold}>
                       Approva
@@ -648,7 +691,7 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
                 {ed.points.length < 2
                   ? 'Disegna un contorno chiuso (es. un cerchio attorno a un occhio) per staccare un pezzo, oppure una linea aperta che attraversa tutto il modello per dividerlo in due.'
                   : ed.closed
-                  ? 'Lo stampo (arancione) scende dal contorno lungo la direzione di taglio: il pezzo è quello dentro lo stampo. Il bordo sulla superficie è netto anche sui modelli bitorzoluti.'
+                  ? 'Lo stampo scende dal contorno lungo la direzione di taglio: il pezzo è quello dentro lo stampo. Con Costruisci bozza vedi i pezzi e scegli se staccarli liberi o con un perno.'
                   : 'Linea aperta: lo stampo divide tutto il modello lungo la linea, vista dalla direzione di taglio (es. staccare la base sotto i piedi). La linea viene prolungata oltre il modello.'}
               </p>
               <div className="xform-grid two">
@@ -680,6 +723,9 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
                 {customDir ? 'Direzione: fissata dalla vista. ' : ed.closed ? 'Direzione: di fronte al contorno. ' : 'Direzione: la vista con cui hai disegnato la linea. '}
                 {ed.closed && 'Profondità: oltre il punto più profondo del contorno. Svasatura: il pezzo si restringe verso il fondo (entra più facilmente). Smusso del bordo: scanalatura a 45° sul bordo visibile, larga tanto per lato su pezzo e sede (nasconde la giunzione). Gioco: spazio sulle pareti tra pezzo e sede (FDM 0,15–0,3; resina 0,05–0,15). Le impostazioni restano per il taglio successivo (es. il secondo occhio).'}
               </p>
+              <label className="check small" title="Di serie lo stampo arancione si vede solo mentre tieni premuto B o N; la bozza mostra il risultato">
+                <input type="checkbox" checked={showMold} onChange={(e) => setShowMold(e.target.checked)} /> mostra lo stampo (arancione)
+              </label>
               {ed.closed && (
                 <p className={`hint${adjusting ? ' on-hint' : ''}`}>
                   {adjusting
@@ -747,6 +793,11 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
             ))}
             {!moldResult.data.open && moldResult.data.volumes.removedByGap > 1e-6 && <li>Gioco sulle pareti: {fmt(moldResult.data.volumes.removedByGap, 2)} mm³ tolti dal pezzo</li>}
             {!moldResult.data.open && (moldResult.data.volumes.removedByEdge ?? 0) > 1e-6 && <li>Smusso del bordo: {fmt(moldResult.data.volumes.removedByEdge, 2)} mm³ tolti da pezzo e sede</li>}
+            {pinNotes.map((w, i) => (
+              <li key={'p' + i} className="warn">
+                {w}
+              </li>
+            ))}
             {moldResult.data.warnings.map((w, i) => (
               <li key={'w' + i} className="warn">
                 {w}
@@ -846,6 +897,80 @@ function openLinePreview(geo: BufferGeometry, p: MoldCutParams, minStep: number)
   const hs: number[] = [];
   for (const x of [bb.min.x, bb.max.x]) for (const y of [bb.min.y, bb.max.y]) for (const z of [bb.min.z, bb.max.z]) hs.push((x * dir[0] + y * dir[1] + z * dir[2]) / dd);
   return previewMesh(buildMoldMesh(p, [Math.min(...hs), Math.max(...hs)], minStep).mesh, 0xff8a00, 0.12, 0xff6a00);
+}
+
+/** Perni "fantasma" nella bozza (gialli), con la sezione vera. */
+function pinGhost(points: Vec3[], axis: Vec3, p: ConnectorParams) {
+  const grp = new Group();
+  const h = p.diameter / 2;
+  let ring: [number, number][];
+  if (p.shape === 'lkey') ring = lkeyRing(h, LKEY_ARM * p.diameter, 0);
+  else {
+    const flat = p.shape === 'dkey' ? h - DKEY_CUT * h : Infinity;
+    ring = Array.from({ length: 32 }, (_, i) => [Math.min(flat, h * Math.cos((2 * Math.PI * i) / 32)), h * Math.sin((2 * Math.PI * i) / 32)] as [number, number]);
+  }
+  const shape = new Shape(ring.map(([x, y]) => new Vector2(x, y)));
+  const geo = new ExtrudeGeometry(shape, { depth: p.height + p.baseDepth, bevelEnabled: false }).translate(0, 0, -p.baseDepth);
+  const mat = new MeshStandardMaterial({ color: 0xe6c86e, roughness: 0.6 });
+  for (const point of points) {
+    const m = new Mesh(geo, mat);
+    m.raycast = () => {};
+    // stesso sistema dell'incastro del motore (Z = asse di inserimento)
+    m.matrix.copy(connectorFrame({ point, axis } satisfies ConnectorPlacement, p.rotation));
+    m.matrixAutoUpdate = false;
+    grp.add(m);
+  }
+  return grp;
+}
+
+/** Contorno di una zona (senza stampo): linea arancione chiara visibile attraverso il modello. */
+function outlineLine(outline: Vec3[]) {
+  const g = new BufferGeometry().setAttribute('position', new BufferAttribute(new Float32Array([...outline, outline[0]].flat()), 3));
+  const l = new Line(g, new LineBasicMaterial({ color: 0xffb347, transparent: true, opacity: 0.9, depthTest: false }));
+  l.raycast = () => {};
+  l.renderOrder = 30;
+  return l;
+}
+
+/** Scelta del perno nella bozza: pezzo libero oppure perno cilindrico, a D o a L. */
+function PinPicker({ pin, setPin }: { pin: PinChoice; setPin: (p: PinChoice) => void }) {
+  return (
+    <div className="pin-picker">
+      <h3>Dopo il taglio</h3>
+      <div className="segmented small" role="radiogroup">
+        {(
+          [
+            ['none', 'Pezzo libero'],
+            ['cylinder', 'Perno tondo'],
+            ['dkey', 'Perno a D'],
+            ['lkey', 'Perno a L'],
+          ] as const
+        ).map(([k, l]) => (
+          <button key={k} role="radio" aria-checked={pin.kind === k} className={pin.kind === k ? 'on' : ''} onClick={() => setPin({ ...pin, kind: k })}>
+            {l}
+          </button>
+        ))}
+      </div>
+      {pin.kind === 'none' ? (
+        <p className="hint">Il pezzo viene staccato intero, senza incastri: lo rimonti a pressione o con la colla (puoi sempre aggiungere i perni dopo con Incastri).</p>
+      ) : (
+        <>
+          <p className="hint">
+            Il perno (giallo nella bozza) esce dal fondo del pezzo ed entra nella sede della parte principale.{' '}
+            {pin.kind === 'cylinder' ? 'Se c\'è spazio ne vengono messi più di uno, così il pezzo non gira.' : 'La forma impedisce al pezzo di girare: ne basta uno.'} Per rifinirlo dopo usa Incastri.
+          </p>
+          <div className="xform-grid two">
+            <span>{pin.kind === 'lkey' ? 'Lato della L (mm)' : 'Diametro (mm)'}</span>
+            <NumberField value={pin.diameter} step={0.5} min={1} decimals={2} onCommit={(v) => setPin({ ...pin, diameter: Math.max(1, v) })} />
+            <span>Lunghezza nella sede (mm)</span>
+            <NumberField value={pin.height} step={0.5} min={0.5} decimals={2} onCommit={(v) => setPin({ ...pin, height: Math.max(0.5, v) })} />
+            <span>Gioco (mm)</span>
+            <NumberField value={pin.tolerance} step={0.05} min={0} decimals={2} onCommit={(v) => setPin({ ...pin, tolerance: Math.max(0, v) })} />
+          </div>
+        </>
+      )}
+    </div>
+  );
 }
 
 registerTool({

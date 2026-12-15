@@ -17,6 +17,7 @@ import { circleAt, rotateShape, shapePath, snapToRim } from '../src/path/pathSha
 import { createSurfaceQuery, type SurfaceQuery } from '../src/path/surfaceQuery';
 import { assert, loadModel, Suite } from './lib/harness';
 import type { MoldCutParams } from '../src/engine/moldCut';
+import { pinParams, pinPlacements } from '../src/app/tools/moldPins';
 
 const T = new Suite('1.9.0 – taglio a stampo');
 const wasm = await initManifold();
@@ -247,6 +248,30 @@ await T.step('più contorni in un solo taglio (due occhi): 2 pezzi + parte princ
   }
   assert(msg.startsWith('Contorno 2:'), msg || 'nessun errore');
   return `pezzi ${d.volumes.parts[0].toFixed(1)} + ${d.volumes.parts[1].toFixed(1)} mm³ · errore: "${msg.slice(0, 60)}…"`;
+});
+
+await T.step('1.11.0 – perno scelto nella bozza (tondo, a D, a L): sul fondo dell\'occhio, dentro pezzo e sede', async () => {
+  // occhio con i valori di serie dello strumento (profondità 2, gioco 0,15): il pezzo è sottile
+  const s = circleAt(headHit.position, 4, qStd, [0, -1, 0])!;
+  const r = await mold(std, { outline: pos(shapePath(s, qStd)!), direction: [-s.normal[0], -s.normal[1], -s.normal[2]], depth: 2, taper: 0, bevel: 0, gap: 0.15 });
+  assert(r.ok, r.ok ? '' : r.message);
+  const [piece, rest] = r.out.geometries;
+  const out: string[] = [];
+  for (const kind of ['cylinder', 'dkey', 'lkey'] as const) {
+    const pin = { kind, diameter: 2.5, height: 3, tolerance: 0.15 };
+    const lay = pinPlacements(r.data.cutFaces[0], pin);
+    assert(lay.points.length >= 1, `${kind}: nessuna posizione`);
+    const c = await runOperation({ type: 'connectors', geometryA: piece.id, geometryB: rest.id, placements: lay.points.map((p) => ({ point: p, axis: lay.axis })), params: pinParams(pin) }, ctx).then(
+      (o) => ({ ok: true as const, d: o.data as unknown as ConnectorData, g: o.geometries }),
+      (e) => ({ ok: false as const, m: (e as Error).message }),
+    );
+    assert(c.ok, c.ok ? '' : `${kind}: ${c.m}`);
+    // il perno cresce il pezzo, la sede scava la parte principale, senza compenetrazione
+    const ov = overlap(c.g[0].mesh, c.g[1].mesh);
+    assert(c.d.volumes.aAfter > c.d.volumes.aBefore && c.d.volumes.bAfter < c.d.volumes.bBefore && ov < 1e-3, `${kind}: volumi ${JSON.stringify(c.d.volumes)} compenetrazione ${ov}`);
+    out.push(`${kind}: ${lay.points.length} perno/i, +${(c.d.volumes.aAfter - c.d.volumes.aBefore).toFixed(1)} mm³`);
+  }
+  return out.join(' · ');
 });
 
 T.finish('moldcut-results.json');

@@ -4,6 +4,7 @@
 
 | Data | Versione | Modifica |
 |---|---|---|
+| 2026-12-15 | 1.11.0 | Incastri `shape: 'lkey'` (`LKEY_ARM`, `lkeyRing`, loft esatto per tratto; dettagli in `GEOMETRY-ENGINE.md`); perno dalla bozza del taglio a stampo (`src/app/tools/moldPins.ts`: `PinChoice`, `pinParams`, `pinPlacements`; `applyConnectors` dopo `moldCut`); anteprima dello stampo solo con `showMold` o durante B / N, zone in coda come contorno; test `test:connectors` (perno a L) e `test:moldcut` (perno dalla bozza). |
 | 2026-12-15 | 1.10.1 | `densifyPath(…, 'segment')`: ogni tratto proiettato lungo una direzione fissa (normali medie agli estremi, perpendicolare al tratto) → sezione piana tra i punti, usata da `SurfacePathEditor` per i percorsi liberi (i test del motore usano ancora il punto più vicino); `SurfacePathEditor` conserva il percorso dopo `detach`/deselezione (`lastComponentId`); impostazioni dello stampo conservate tra strumenti (`kept` in `surfaceCutTool.tsx`). |
 | 2026-12-15 | 1.10.0 | Taglio a stampo: `edgeBevel` / `buildEdgeGroove` / `removedByEdge`, `buildMoldPreview` (anteprima senza parte esterna), `effectiveBevels`, `MoldFrame.hs`, `inset` con offset negativo (dettagli in `GEOMETRY-ENGINE.md`, 1.10.0); regolazione degli smussi col mouse (tasti B / N) in `surfaceCutTool.tsx`. |
 | 2026-12-14 | 1.9.1 | Taglio a stampo: zone (`Zone` in `surfaceCutTool.tsx`, modificabili con `SurfacePathEditor.load`, legate a `geometryId`); punti e maniglie del percorso come `Points` a dimensione fissa in pixel; `ErrorBoundary` attorno al pannello degli strumenti; nessun `return` prima delle funzioni usate dagli effetti di pulizia. |
@@ -193,6 +194,10 @@ perché una sequenza di aggiornamenti riavvia il servizio più volte in pochi se
 ---
 
 ## Changelog dell'applicazione
+
+### 1.11.0 – 2026-12-15
+- Aggiunto: scelta nella bozza del taglio a stampo tra pezzo libero e perno tondo / a D / a L, creato all'approvazione; perno a L negli Incastri.
+- Modificato: stampo arancione nascosto di serie (visibile durante B / N o con la casella).
 
 ### 1.10.1 – 2026-12-15
 - Modificato: tratti tra i punti dritti sulla superficie (non più frastagliati); contorno liscio automatico spento di serie; niente anteprima arancione mentre si disegna.

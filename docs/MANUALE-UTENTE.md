@@ -200,14 +200,21 @@ taglio che non deve essere piana.
    fondo) e muovi il mouse: verso destra o in su si allarga, verso sinistra o in giù si stringe, con **Shift**
    la regolazione è fine. Accanto al cursore compare il valore (e il massimo possibile in quella zona);
    l'anteprima cambia in tempo reale. Se la bozza era aperta, al rilascio del tasto viene ricalcolata.
-   L'anteprima arancione mostra solo la parte dello stampo che **entra** nel modello.
+   Lo stampo arancione non si vede di serie (copre il contorno): compare mentre tieni premuto **B** o **N**,
+   oppure sempre se attivi **mostra lo stampo (arancione)**; mostra solo la parte che **entra** nel modello.
+   Il risultato si controlla con **Costruisci bozza**.
    **Più pezzi in una volta** (es. i due occhi e la bocca): nella sezione **Zone da tagliare**, in alto nel
    pannello, con il primo contorno chiuso premi **+ Aggiungi zona**: resta in arancione chiaro e disegni il
    successivo. Ogni zona dell'elenco si può riprendere con **Modifica** o togliere con **Elimina**. Il pulsante
    diventa *Taglia N zone* e stacca tutto in un solo passo (un solo Annulla).
    **Costruisci bozza** calcola il taglio senza applicarlo: vedi i pezzi a colori, sfilati dalla sede, e la
-   parte principale grigia; gira la vista per controllare, poi **Approva** oppure **Torna a modificare**
-   (qualsiasi modifica al contorno o ai valori annulla la bozza).
+   parte principale grigia; gira la vista per controllare. Nella bozza scegli **Dopo il taglio**:
+   **Pezzo libero** (staccato intero, senza incastri) oppure **Perno tondo**, **Perno a D** o **Perno a L**: il
+   perno (giallo nella bozza) esce dal fondo del pezzo ed entra nella sede della parte principale; regoli
+   diametro (o lato della L), lunghezza nella sede e gioco. A D e a L ne basta uno (il pezzo non gira), i tondi
+   sono 1–3 a seconda dello spazio. Poi **Approva** (taglio e perni insieme) oppure **Torna a modificare**
+   (qualsiasi modifica al contorno o ai valori annulla la bozza). Se il fondo è troppo piccolo per il perno il
+   rapporto lo dice e il pezzo resta libero; i perni si rifiniscono poi con *Incastri*.
    Con una **linea aperta** (non chiusa) che attraversa tutto il modello, lo stampo divide il modello in due
    lati lungo la linea, visto dalla vista attuale. Se il contorno, visto da quella direzione, si incrocia,
    l'errore chiede di girare la vista.
@@ -241,7 +248,8 @@ Aggiunge perni e sedi sulle facce di taglio per riassemblare le parti stampate.
    lui da una linea dello stesso colore, così non coprono mai i pezzi piccoli.
 2. *Tipo*:
    - **Forma**: perno cilindrico, perno conico, perno rettangolare, **perno a D** (cilindro con un lato
-     piatto: il pezzo non può ruotare; *Rotazione* orienta il lato piatto), personalizzato (poligono a N lati) oppure
+     piatto: il pezzo non può ruotare; *Rotazione* orienta il lato piatto), **perno a L** (sezione a L, anche lui non
+     ruota; *Lato della L* ne fissa la misura), personalizzato (poligono a N lati) oppure
      **prolungamento del pezzo tagliato**: il pezzo staccato (es. l'occhio di un amigurumi) continua dentro
      l'altra parte con la **forma del suo contorno** sulla faccia di taglio, restringendosi verso la punta; la
      sede ha la stessa forma con il gioco. Il perno viene messo da solo sul pezzo più piccolo; regoli
