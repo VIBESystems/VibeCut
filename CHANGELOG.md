@@ -15,6 +15,8 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+## [1.11.3] – 2026-12-26
+
 ### Corretto
 - Disegna: il tratto tra due punti è esattamente ciò che vedi sotto la linea dritta tra i due clic (ogni punto
   ricorda la posizione della camera). Prima, accanto a rilievi o vicino ai bordi, la linea poteva infilarsi nelle
