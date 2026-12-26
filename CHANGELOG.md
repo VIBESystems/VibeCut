@@ -15,6 +15,8 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+## [1.11.6] – 2026-12-26
+
 ### Corretto
 - Incisione attorno a un braccio vicino alla spalla: in un angolo concavo del contorno la superficie di taglio
   poteva passare appena sotto la superficie del modello e il taglio veniva rifiutato. Ora la scelta della
