@@ -15,6 +15,8 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+## [1.12.0] – 2026-12-26
+
 ### Aggiunto
 - Taglio lungo la superficie, modalità **Anello**: clic su un braccio, una gamba, un dito o il collo e il percorso
   gira da solo attorno all'arto, anche sul lato nascosto verso il corpo che non si riesce a cliccare. Cliccando
