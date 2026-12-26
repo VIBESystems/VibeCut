@@ -54,8 +54,13 @@ export function densifyPath(ctrl: SurfacePoint[], closed: boolean, q: SurfaceQue
   for (let i = 0; i < segs; i++) {
     const a = ctrl[i], b = ctrl[(i + 1) % n];
     if (along === 'segment') {
-      eye = (b as ViewPoint).eye ?? (a as ViewPoint).eye;
-      const v = (b as ViewPoint).view ?? (a as ViewPoint).view;
+      const ea = (a as ViewPoint).eye, eb = (b as ViewPoint).eye;
+      // punti messi da viste diverse (si è girato il modello, es. anello attorno a un braccio):
+      // il primo può non essere visibile dall'occhio del secondo → il tratto gira attorno alla
+      // superficie con la sezione piana tra i due punti, non con la vista
+      const mixed = !!ea && !!eb && dist(ea, eb) > 0.05 * dist(eb, b.position);
+      eye = mixed ? undefined : eb ?? ea;
+      const v = mixed ? undefined : (b as ViewPoint).view ?? (a as ViewPoint).view;
       fromView = !!v;
       segDir = v ? perpTo(v, a, b) : chordNormal(a, b, q);
     }

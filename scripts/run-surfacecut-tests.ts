@@ -436,4 +436,47 @@ await T.step('campione di 40 anelli casuali: solo solidi validi o errori compren
   return `${ok} validi (${alt} con superficie alternativa), ${rejected} rifiutati, ${skipped} anelli non costruibili. Motivi: ${[...reasons].map(([k, n]) => `${n}× ${k}`).join(' | ')}`;
 });
 
+await T.step('anello attorno al braccio disegnato da due viste (davanti e dietro): tratti senza ritorni, taglio valido', async () => {
+  // come in Disegna: punti con la vista e la posizione dell'occhio del momento del clic; quelli
+  // dietro al braccio messi dopo aver girato il modello. Prima i tratti tra una vista e l'altra
+  // venivano proiettati dall'occhio del secondo punto e tornavano indietro (taglio rifiutato)
+  const nrm = (v: Vec3): Vec3 => { const l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; };
+  const d3 = (a: Vec3, b: Vec3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  const out: string[] = [];
+  for (const [Z, N] of [[95, 6], [100, 5], [105, 4]] as const) {
+    const xs: number[] = [];
+    for (let x = -45; x < -5; x += 0.25) {
+      const h = qStd.raycast([x, -100, Z], [0, 1, 0], 300);
+      if (h && h.position[1] < 5) xs.push(x);
+      else if (xs.length) break;
+    }
+    const cx = (xs[0] + xs[xs.length - 1]) / 2;
+    const yf = qStd.raycast([cx, -100, Z], [0, 1, 0])!.position[1], yb = qStd.raycast([cx, 100, Z], [0, -1, 0])!.position[1];
+    const center: Vec3 = [cx, (yf + yb) / 2, Z];
+    const camF: Vec3 = [cx + 40, -250, Z + 60], camB: Vec3 = [cx - 40, 250, Z + 40];
+    const seen = (e: Vec3, p: Vec3) => { const h = qStd.raycast(e, nrm([p[0] - e[0], p[1] - e[1], p[2] - e[2]]), 1e6); return !!h && d3(h.position, p) < 0.05; };
+    const ctrl: SurfacePoint[] = [];
+    for (let i = 0; i < N; i++) {
+      const t = (i / N) * 2 * Math.PI;
+      const h = qStd.raycast(center, [Math.cos(t), Math.sin(t), 0.15 * Math.sin(2 * t)], 30)!;
+      let e = h.position[1] < center[1] ? camF : camB;
+      if (!seen(e, h.position)) e = e === camF ? camB : camF;
+      ctrl.push({ position: h.position, faceIndex: h.faceIndex, view: nrm([e[0] - h.position[0], e[1] - h.position[1], e[2] - h.position[2]]), eye: e } as SurfacePoint);
+    }
+    // ogni tratto lungo poco più della sua corda (nessun ritorno indietro)
+    for (let i = 0; i < N; i++) {
+      const a = ctrl[i], b = ctrl[(i + 1) % N];
+      const seg = densifyPath([a, b], false, qStd, undefined, 'segment');
+      let L = 0;
+      for (let k = 1; k < seg.length; k++) L += d3(seg[k].position, seg[k - 1].position);
+      assert(L < d3(a.position, b.position) * 1.4 + 0.5, `z=${Z}: tratto ${i} lungo ${L.toFixed(1)} per una corda di ${d3(a.position, b.position).toFixed(1)}`);
+    }
+    const r = await cut(std, densifyPath(ctrl, true, qStd, undefined, 'segment'), true);
+    assert(r.ok, r.ok ? '' : `z=${Z}: ${r.message}`);
+    assert(r.data.analyses.every(solid), `z=${Z}: parti non valide`);
+    out.push(`z=${Z} ${N} punti: braccio ${r.out.geometries[0].stats.volume.toFixed(0)} mm³`);
+  }
+  return out.join(' · ');
+});
+
 T.finish('surfacecut-results.json');
