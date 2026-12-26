@@ -15,6 +15,8 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+## [1.11.2] – 2026-12-26
+
 ### Corretto
 - Taglio a stampo con un contorno disegnato a mano: il pezzo staccato è esattamente la zona disegnata. Prima lo
   stampo veniva estruso lungo il piano medio dei punti, che su superfici curve (petto, testa, braccio) è
