@@ -23,6 +23,9 @@ export function densifyPath(ctrl: SurfacePoint[], closed: boolean, q: SurfaceQue
   let segDir: Vec3 | undefined = along === 'segment' ? undefined : along;
   // punto messo a mano: direzione della vista con cui è stato scelto → il tratto è dritto sullo schermo
   let fromView = false;
+  // punto messo a mano con la posizione dell'occhio: il tratto è ciò che si vede sotto la linea
+  // dritta tra i due clic (raggio dall'occhio attraverso il punto della corda)
+  let eye: Vec3 | undefined;
   const rec = (a: SurfacePoint, b: SurfacePoint, depth: number) => {
     if (depth > 14 || dist(a.position, b.position) <= targetLen) {
       out.push(b);
@@ -31,8 +34,13 @@ export function densifyPath(ctrl: SurfacePoint[], closed: boolean, q: SurfaceQue
     // con `along` (contorni proiettati: cerchio, contorno liscio) il punto medio è proiettato
     // lungo quella direzione: niente salti laterali sui bozzetti della superficie
     const mid = lerp(a.position, b.position, 0.5);
-    const L = dist(a.position, b.position) + q.meanEdgeLength * 4;
-    const m = (segDir && (fromView ? frontHit(mid, segDir, q, L) : alongHit(mid, segDir, q, L))) || q.closestPoint(mid);
+    const ab = dist(a.position, b.position);
+    const L = ab + q.meanEdgeLength * 4;
+    // vista: il raggio parte appena davanti al tratto (metà corda + margine), non da lontano;
+    // partendo da L un'altra parte del modello davanti alla zona (l'altra gamba, un braccio)
+    // veniva presa per prima e la linea saltava da una parte all'altra dell'oggetto
+    const R = ab * 0.5 + q.meanEdgeLength * 2;
+    const m = eye ? eyeHit(eye, mid, q, R) : (segDir && (fromView ? frontHit(mid, segDir, q, R) : alongHit(mid, segDir, q, L))) || q.closestPoint(mid);
     if (!m) {
       out.push(b);
       return;
@@ -46,6 +54,7 @@ export function densifyPath(ctrl: SurfacePoint[], closed: boolean, q: SurfaceQue
   for (let i = 0; i < segs; i++) {
     const a = ctrl[i], b = ctrl[(i + 1) % n];
     if (along === 'segment') {
+      eye = (b as ViewPoint).eye ?? (a as ViewPoint).eye;
       const v = (b as ViewPoint).view ?? (a as ViewPoint).view;
       fromView = !!v;
       segDir = v ? perpTo(v, a, b) : chordNormal(a, b, q);
@@ -57,7 +66,29 @@ export function densifyPath(ctrl: SurfacePoint[], closed: boolean, q: SurfaceQue
 }
 
 /** Punto di controllo con la direzione della vista (verso l'osservatore) di quando è stato messo. */
-export type ViewPoint = SurfacePoint & { view?: Vec3 };
+export type ViewPoint = SurfacePoint & { view?: Vec3; /** posizione dell'occhio (camera) al clic, spazio locale */ eye?: Vec3 };
+
+/**
+ * Punto visibile dall'occhio in direzione di p (p = punto della corda tra due clic): il primo
+ * incontro del raggio occhio→p, cioè ciò che si vede sullo schermo in quel pixel. Se il primo
+ * incontro è lontano dal tratto (qualcosa davanti alla zona, es. un braccio) si riparte appena
+ * prima di p lungo lo stesso raggio; se ancora niente, il punto più vicino.
+ */
+function eyeHit(eye: Vec3, p: Vec3, q: SurfaceQuery, reach: number): SurfacePoint | null {
+  const d: Vec3 = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]];
+  const l = Math.hypot(d[0], d[1], d[2]);
+  if (l > 0) {
+    const u: Vec3 = [d[0] / l, d[1] / l, d[2] / l];
+    const h = q.raycast(eye, u, l + reach * 2);
+    if (h && dist(h.position, p) <= reach) return { position: h.position, faceIndex: h.faceIndex };
+    const s = Math.min(reach, l);
+    const o: Vec3 = [p[0] - u[0] * s, p[1] - u[1] * s, p[2] - u[2] * s];
+    const h2 = q.raycast(o, u, s + reach);
+    if (h2) return { position: h2.position, faceIndex: h2.faceIndex };
+  }
+  const c = q.closestPoint(p);
+  return c ? { position: c.position, faceIndex: c.faceIndex } : null;
+}
 
 /** `v` senza la componente lungo il tratto a→b (unitario), undefined se quasi parallelo. */
 function perpTo(v: Vec3, a: SurfacePoint, b: SurfacePoint): Vec3 | undefined {

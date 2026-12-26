@@ -4,6 +4,7 @@
 
 | Data | Versione | Modifica |
 |---|---|---|
+| 2026-12-26 | non rilasciato | `ViewPoint.eye` (posizione della camera nello spazio locale al clic, `SurfacePathEditor.eyeLocal()`): in `densifyPath(…, 'segment')` il punto medio del tratto è il primo incontro del raggio occhio→corda (`eyeHit`; se lontano dal tratto si riparte appena prima della corda, poi punto più vicino) → il tratto giace nel piano (occhio, a, b), dritto sullo schermo. Senza `eye` resta `frontHit`, ora con portata metà corda + 2 spigoli. |
 | 2026-12-26 | non rilasciato | `SurfacePathEditor.drawView()`: media delle `view` dei punti di controllo (null se manca o se le viste divergono, coseno medio < 0.85); `contourNormal()` la usa prima del piano medio (PCA) → direzione automatica dello stampo e di *Adatta al bordo* = vista del disegno (il piano medio su superfici curve tagliava oltre il contorno). |
 | 2026-12-15 | 1.11.1 | `densifyPath(…, 'segment')`: i punti scelti a mano portano `view` (direzione verso l'osservatore al clic, `ViewPoint` in `pathOps.ts`): il tratto è la sezione col piano che contiene la vista, preso sulla superficie visibile (`frontHit`); senza `view` (Leviga, Ricampiona, percorsi vecchi) restano le normali medie. |
 | 2026-12-15 | 1.11.0 | Incastri `shape: 'lkey'` (`LKEY_ARM`, `lkeyRing`, loft esatto per tratto; dettagli in `GEOMETRY-ENGINE.md`); perno dalla bozza del taglio a stampo (`src/app/tools/moldPins.ts`: `PinChoice`, `pinParams`, `pinPlacements`; `applyConnectors` dopo `moldCut`); anteprima dello stampo solo con `showMold` o durante B / N, zone in coda come contorno; test `test:connectors` (perno a L) e `test:moldcut` (perno dalla bozza). |
@@ -198,6 +199,7 @@ perché una sequenza di aggiornamenti riavvia il servizio più volte in pochi se
 ## Changelog dell'applicazione
 
 ### Non rilasciato
+- Corretto: in Disegna la linea tra due clic segue esattamente la superficie visibile sotto la linea dritta sullo schermo (prima poteva infilarsi nelle pieghe o saltare su un'altra parte del modello).
 - Corretto: taglio a stampo di un contorno disegnato a mano esteso oltre la zona scelta (direzione automatica = vista del disegno).
 
 ### 1.11.1 – 2026-12-15

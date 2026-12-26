@@ -356,6 +356,16 @@ export class SurfacePathEditor {
     const d = cam.sub(new Vector3(...p)).normalize();
     return [d.x, d.y, d.z];
   }
+  /** Posizione della camera nello spazio locale del componente. */
+  eyeLocal(): Vec3 {
+    const objs = this.componentId ? this.viewer.getComponentObjects(this.componentId) : null;
+    const cam = this.viewer.camera.position.clone();
+    if (objs) {
+      objs.group.updateMatrixWorld(true);
+      cam.applyMatrix4(objs.group.matrixWorld.clone().invert());
+    }
+    return [cam.x, cam.y, cam.z];
+  }
   getDense(): SurfacePoint[] {
     return this.dense;
   }
@@ -400,7 +410,7 @@ export class SurfacePathEditor {
     if (!h) return null;
     const position: Vec3 = [h.localPoint.x, h.localPoint.y, h.localPoint.z];
     // la vista del momento: il tratto che arriva a questo punto resta dritto come lo vedi sullo schermo
-    return { position, faceIndex: h.faceIndex, view: this.viewDir(position) } as SurfacePoint;
+    return { position, faceIndex: h.faceIndex, view: this.viewDir(position), eye: this.eyeLocal() } as SurfacePoint;
   }
 
   /** Posizioni delle maniglie della forma: centro sulla superficie e primo punto del bordo (asse u). */
