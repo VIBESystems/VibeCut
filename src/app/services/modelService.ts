@@ -225,6 +225,11 @@ export class ModelService {
 
   // ---------------------------------------------------------------- operazioni generiche
 
+  /** Notifica d'errore per chi ha eseguito un'operazione in modo silenzioso (`quiet`). */
+  notifyError(text: string) {
+    this.store.notify('error', text);
+  }
+
   /**
    * Esegue un'operazione nel worker e, se riesce, applica il risultato al documento
    * con un nuovo stato in cronologia. Restituisce i dati dell'operazione o null.
@@ -233,6 +238,8 @@ export class ModelService {
     label: string,
     op: OperationRequest,
     apply: (doc: SceneDoc, geometries: GeometryPayload[], data: OperationResultData) => SceneDoc,
+    /** quiet: nessuna notifica d'errore (chi chiama riprova, es. anello spostato di poco) */
+    opts: { quiet?: boolean } = {},
   ): Promise<{ geometries: GeometryPayload[]; data: OperationResultData } | null> {
     const opId = this.store.beginOperation(label);
     this.lastError = null;
@@ -249,7 +256,7 @@ export class ModelService {
       return { geometries: res.geometries, data: res.data };
     } catch (e) {
       this.lastError = errorText(e);
-      this.store.notify('error', `${label}: ${errorText(e)}`);
+      if (!opts.quiet) this.store.notify('error', `${label}: ${errorText(e)}`);
       return null;
     } finally {
       this.store.endOperation(opId);
@@ -600,7 +607,7 @@ export class ModelService {
    * densificato nello spazio locale della geometria; `control` = punti di
    * controllo (salvati nelle parti per poter riprendere il percorso).
    */
-  async surfaceCut(id: string, path: SurfacePoint[], control: SurfacePoint[], checkSelfIntersections: boolean, flatBottom = false) {
+  async surfaceCut(id: string, path: SurfacePoint[], control: SurfacePoint[], checkSelfIntersections: boolean, flatBottom = false, quiet = false) {
     const c = this.component(id);
     if (!c) return null;
     let created: string[] = [];
@@ -638,6 +645,7 @@ export class ModelService {
         list.splice(idx, 1, ...parts);
         return { ...doc, components: list };
       },
+      { quiet },
     );
     if (r) this.store.select([created[0]]);
     return r ? { ...r, created } : null;

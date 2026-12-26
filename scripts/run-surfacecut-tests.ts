@@ -14,6 +14,7 @@ import '../src/model/registerAllOperations';
 import type { SurfaceCutData } from '../src/model/surfaceCutOps';
 import { densifyPath, smoothPath } from '../src/path/pathOps';
 import { circleAt, CONTOUR_LEVELS, fitShape, shapePath, smoothContour, type PathShape } from '../src/path/pathShapes';
+import { limbRingAt, shiftRing } from '../src/path/limbRing';
 import { createSurfaceQuery, type SurfaceQuery } from '../src/path/surfaceQuery';
 import { ringByRays, TEST_CASES } from '../src/testing/testCases';
 import { assert, loadModel, Suite } from './lib/harness';
@@ -510,6 +511,39 @@ await T.step('anelli attorno al braccio vicino alla spalla: la superficie di tag
     assert(r.ok, r.ok ? '' : `t=${t}, ${n} punti: ${r.message}`);
     assert(r.data.analyses.every(solid), `t=${t}: parti non valide`);
     out.push(`t=${t} ${n} punti: braccio ${r.out.geometries[0].stats.volume.toFixed(0)} mm³`);
+  }
+  return out.join(' · ');
+});
+
+await T.step('anello automatico attorno all\'arto (1.12.0): dal clic sul braccio che pende o su quello alzato, Incisione stacca tutto il braccio', async () => {
+  const out: string[] = [];
+  // [clic da davanti (o dal lato) e direzione del raggio, volume minimo della parte staccata]
+  const cases: [string, Vec3, Vec3, number][] = [
+    ['pende z55 davanti', [27, -100, 55], [0, 1, 0], 1200],
+    ['pende z62 dietro', [27, 100, 62], [0, -1, 0], 1400],
+    ['pende z70 davanti (spalla)', [27, -100, 70], [0, 1, 0], 2300],
+    ['pende z60 dal lato', [100, 0.5, 60], [-1, 0, 0], 1300],
+    ['alzato z88', [-27, -100, 88], [0, 1, 0], 2000],
+  ];
+  for (const [name, o, d, vMin] of cases) {
+    const h = qStd.raycast(o, d, 500)!;
+    assert(!!h, `${name}: clic fuori dal modello`);
+    const ring = limbRingAt(h, [-d[0], -d[1], -d[2]], qStd);
+    assert(!!ring, `${name}: nessun anello`);
+    const p0 = ring.points[0].position;
+    assert(Math.hypot(p0[0] - h.position[0], p0[1] - h.position[1], p0[2] - h.position[2]) < 0.5, `${name}: l'anello non passa per il punto cliccato`);
+    const r = await cut(std, densifyPath(ring.points, true, qStd, undefined, 'segment'));
+    assert(r.ok, `${name}: ${r.ok ? '' : r.message}`);
+    assert(r.data.analyses.every(solid), `${name}: parti non valide`);
+    const v = r.out.geometries[0].stats.volume;
+    // tutto il braccio sotto l'anello, non una "buccia" della superficie esterna
+    assert(v > vMin, `${name}: parte staccata ${v.toFixed(0)} mm³ (attesi > ${vMin}: braccio intero)`);
+    out.push(`${name}: ${ring.points.length} punti, ${v.toFixed(0)} mm³`);
+    // anello spostato di poco lungo l'asse (nuovo tentativo automatico se il taglio non passa)
+    const sh = shiftRing(ring, 0.5, qStd);
+    assert(!!sh && Math.abs(sh.length - ring.length) < ring.length * 0.2, `${name}: anello spostato non valido`);
+    const dd = (sh.origin[0] - ring.origin[0]) * ring.axis[0] + (sh.origin[1] - ring.origin[1]) * ring.axis[1] + (sh.origin[2] - ring.origin[2]) * ring.axis[2];
+    assert(Math.abs(dd - 0.5) < 1e-6, `${name}: spostamento ${dd}`);
   }
   return out.join(' · ');
 });

@@ -463,7 +463,24 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
   const run = async () => {
     if (!c || !ed.closed) return;
     setError(null);
-    const r = await ctx.models.surfaceCut(c.id, ed.getDense(), ed.points, checkSI, flatBottom);
+    const fromRing = ed.ringCount > 0;
+    let r = await ctx.models.surfaceCut(c.id, ed.getDense(), ed.points, checkSI, flatBottom, fromRing);
+    if (!r && fromRing && ed.query) {
+      // anello automatico: sulle superfici lavorate (maglia) la superficie di taglio può non
+      // superare le verifiche in quel punto preciso; lo stesso anello pochi decimi più in là sì
+      const firstError = ctx.models.lastError;
+      const e = ed.query.meanEdgeLength;
+      for (const k of [1, -1, 2, -2, 3, -3]) {
+        if (!ed.shiftRingBy(k * e)) continue;
+        r = await ctx.models.surfaceCut(c.id, ed.getDense(), ed.points, checkSI, flatBottom, true);
+        if (r) break;
+      }
+      if (!r) {
+        ed.shiftRingBy(0);
+        ctx.models.lastError = firstError;
+        if (firstError) ctx.models.notifyError(`Taglio lungo la superficie: ${firstError}`);
+      }
+    }
     if (r) {
       setResult({ data: r.data as unknown as SurfaceCutData, created: r.created });
       ed.setMode('navigate');
@@ -481,6 +498,7 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
     ['draw', 'Disegna'],
     ['edit', 'Modifica'],
     ['circle', 'Cerchio'],
+    ['ring', 'Anello'],
   ];
 
   return (
@@ -498,8 +516,17 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
             {ed.mode === 'draw' && 'Click = punto · click+trascina = mano libera · click sul primo punto (verde) = chiudi. '}
             {ed.mode === 'edit' && 'Trascina un punto · Alt+click elimina · click sulla superficie inserisce un punto. '}
             {ed.mode === 'circle' && 'Click sul centro (es. un occhio) e trascina per il raggio: contorno liscio anche su superfici irregolari. Poi trascina la maniglia bianca al centro per spostarlo e quella arancione sul bordo per allargarlo o restringerlo. '}
+            {ed.mode === 'ring' && 'Click su un braccio, una gamba, un dito o il collo: il percorso gira da solo attorno all\'arto passando per il punto cliccato, anche sul lato nascosto verso il corpo. Per staccarlo all\'attaccatura (es. dalla spalla) clicca proprio dove l\'arto si unisce al corpo e, se l\'anello non è di traverso, usa Altro orientamento. Click in un altro punto per spostarlo; poi Esegui taglio (Incisione stacca tutto l\'arto). '}
             {ed.mode !== 'navigate' ? 'Tasto destro = ruota (Shift+destro = sposta) per raggiungere le zone nascoste.' : 'Sinistro = ruota, destro = sposta.'}
           </p>
+          {ed.mode === 'ring' && ed.ringError && <p className="hint warn">{ed.ringError}</p>}
+          {ed.ringCount > 1 && (
+            <div className="btn-row">
+              <button className="btn" onClick={() => ed.nextRing()} title="Altro anello possibile attorno allo stesso punto, con un orientamento diverso (es. di traverso, all'attaccatura col corpo)">
+                Altro orientamento ({ed.ringNumber}/{ed.ringCount})
+              </button>
+            </div>
+          )}
           {method === 'mold' && (
             <div className="zones">
               <h3>Zone da tagliare</h3>

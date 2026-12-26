@@ -13,11 +13,12 @@ import {
 } from 'three';
 import type { SurfacePoint, Vec3 } from '../../engine/types';
 import { densifyPath, resamplePath, smoothPath, type ViewPoint } from '../../path/pathOps';
+import { limbRingsAt, shiftRing, type LimbRing } from '../../path/limbRing';
 import { autoPointCount, circleAt, CONTOUR_LEVELS, fitShape, moveShape, planarDistance, projectAlong, rotateShape, shapePath, smoothContour, snapToRim, type ContourLevel, type PathShape } from '../../path/pathShapes';
 import { createSurfaceQuery, type SurfaceQuery } from '../../path/surfaceQuery';
 import type { SceneViewer } from '../../viewer/SceneViewer';
 
-export type EditMode = 'navigate' | 'draw' | 'edit' | 'circle';
+export type EditMode = 'navigate' | 'draw' | 'edit' | 'circle' | 'ring';
 
 interface Snap {
   points: SurfacePoint[];
@@ -38,6 +39,8 @@ interface Snap {
  *  - Cerchio: clic sul centro + trascina per il raggio → cerchio proiettato sulla superficie
  *    lungo la normale del piano (contorno liscio anche su superfici irregolari); la forma
  *    resta modificabile (larghezza/altezza) finché non si spostano i punti a mano.
+ *  - Anello (1.12.0): clic su un braccio, una gamba, un dito… → anello chiuso attorno all'arto
+ *    passando per il punto cliccato, anche sul lato nascosto (sezione piana più corta).
  *  - Il tasto destro ruota la vista anche durante il disegno (zone nascoste).
  */
 export class SurfacePathEditor {
@@ -63,6 +66,12 @@ export class SurfacePathEditor {
   private lastComponentId: string | null = null;
   private lastGeometryId: string | null = null;
   private circleCenter: Vec3 | null = null;
+  /** esito dell'ultimo clic in modalità Anello (null = riuscito o nessun clic) */
+  ringError: string | null = null;
+  /** anelli possibili attorno all'ultimo punto cliccato (Altro orientamento) e quello mostrato */
+  private ringOptions: LimbRing[] = [];
+  private ringIndex = 0;
+  private ringPoints: SurfacePoint[] | null = null;
   /** maniglia della forma trascinata: centro (sposta) o bordo (allarga/restringe) */
   private shapeDrag: 'move' | 'size' | null = null;
   private shapeHover: 'move' | 'size' | null = null;
@@ -256,6 +265,46 @@ export class SurfacePathEditor {
     this.snapshot();
     this.points = resamplePath(this.points, this.closed, this.query, spacing ?? this.query.meanEdgeLength * 4);
     this.update();
+  }
+  /** Mostra l'anello i-esimo fra quelli trovati con l'ultimo clic in modalità Anello. */
+  private applyRing(i: number) {
+    const r = this.ringOptions[i];
+    if (!r) return;
+    this.snapshot();
+    this.projDir = null;
+    this.autoSmoothed = false;
+    this.ringIndex = i;
+    this.points = r.points;
+    this.ringPoints = r.points;
+    this.closed = true;
+    this.update();
+  }
+  /** Numero di anelli alternativi per il percorso attuale (0 se il percorso non viene da un anello). */
+  get ringCount(): number {
+    return this.ringPoints && this.points === this.ringPoints ? this.ringOptions.length : 0;
+  }
+  get ringNumber(): number {
+    return this.ringIndex + 1;
+  }
+  /**
+   * Anello attuale spostato di `delta` mm lungo il suo asse, già applicato al percorso (true) o
+   * false se lì non c'è un anello. `delta` 0 ripristina l'anello originale.
+   */
+  shiftRingBy(delta: number): boolean {
+    if (!this.ringCount || !this.query) return false;
+    const base = this.ringOptions[this.ringIndex];
+    const r = delta ? shiftRing(base, delta, this.query) : base;
+    if (!r) return false;
+    this.points = r.points;
+    this.ringPoints = r.points;
+    this.update();
+    return true;
+  }
+  /** Passa all'anello con l'orientamento successivo (es. di traverso, all'attaccatura col busto). */
+  nextRing(): boolean {
+    if (this.ringCount < 2) return false;
+    this.applyRing((this.ringIndex + 1) % this.ringOptions.length);
+    return true;
   }
   /** Punti della forma proiettati sulla superficie; false se la forma esce dal modello. */
   private applyShape(s: PathShape | null, snapshot = true): boolean {
@@ -462,6 +511,21 @@ export class SurfacePathEditor {
         if (!hit) return true;
         this.snapshot();
         this.circleCenter = hit.position;
+        return true;
+      }
+      if (this.mode === 'ring') {
+        const hit = this.pick(e);
+        if (!hit || !this.query) return true;
+        const n = this.query.closestPoint(hit.position)?.normal;
+        const rings = n ? limbRingsAt({ position: hit.position, faceIndex: hit.faceIndex, normal: n }, this.viewDir(hit.position), this.query) : [];
+        if (!rings.length) {
+          this.ringError = 'Nessun anello attorno a questo punto: clicca su una parte a forma di tubo (braccio, gamba, dito, collo), non su una zona piatta o una sporgenza.';
+          this.onChange?.();
+          return true;
+        }
+        this.ringError = null;
+        this.ringOptions = rings;
+        this.applyRing(0);
         return true;
       }
       if (this.mode === 'draw') {

@@ -173,6 +173,15 @@ taglio che non deve essere piana.
    (funzionano anche in *Naviga*, e *Annulla punto* annulla ogni spostamento). Poi regola
    **Larghezza** e **Altezza** (mm) per farne un'ellisse. Hai già disegnato un percorso a mano attorno alla
    zona? **Adatta a cerchio** / **Adatta a ellisse** lo sostituiscono con la forma che meglio lo approssima.
+   Modalità **Anello** (per staccare un braccio, una gamba, un dito, la testa): clic sull'arto e il percorso
+   gira da solo tutto attorno, passando per il punto cliccato, anche sul lato verso il corpo che non si riesce
+   a cliccare. Per staccarlo **dalla spalla** clicca proprio sull'attaccatura con il busto: l'anello si mette di
+   traverso e con *Incisione* il pezzo staccato è tutto l'arto con la spalla. Se l'anello non è quello che
+   vuoi (es. orizzontale sotto la spalla) premi **Altro orientamento**, oppure clicca un po' più in là: l'anello
+   compare subito, prima del taglio. Cliccando su una parte che non è a forma di tubo (una testa di leone, un
+   disco in rilievo) l'anello può circondare solo quella sporgenza: guarda sempre l'anello prima di tagliare.
+   Sui modelli a maglia, se la superficie di taglio non passa le verifiche, il taglio riprova da solo con
+   l'anello spostato di pochi decimi di millimetro (qualche secondo in più).
    **Contorno liscio** (per qualunque forma: bocca, macchia, naso…): premendolo (o, se attivi *contorno
    liscio automatico alla chiusura*, quando chiudi un percorso disegnato a mano) il contorno viene ricostruito con la sua forma generale e proiettato sulla superficie
    *visto di fronte*, come il Cerchio. Sui modelli bitorzoluti (amigurumi, modelli fatti con l'IA) il
@@ -410,6 +419,7 @@ I progetti salvati nel browser non sono toccati dagli aggiornamenti.
 | Il modello è minuscolo o enorme | unità sbagliata: *Trasforma* → Converti unità della geometria in mm, oppure reimporta scegliendo l'unità |
 | "Il modello non è un solido chiuso e manifold" | *Analisi e riparazione* → Riparazione automatica; se non basta, Ricostruzione volumetrica |
 | Taglio attorno a naso e bocca (musetto) rifiutato | il percorso a mano corre sopra le incisioni della bocca: usa *Adatta a ellisse* o *Cerchio* e allarga la forma appena fuori dalle incisioni |
+| Incisione attorno al braccio: viene estratta solo la parte esterna e il braccio resta attaccato | il contorno non gira davvero attorno al braccio (un punto sul lato interno è finito sul busto o su un'altra parte): usa la modalità **Anello** e clicca sul braccio o sull'attaccatura della spalla |
 | Il taglio lungo la superficie viene rifiutato | il percorso non circonda tutta la zona, si incrocia o è troppo frastagliato: chiudilo bene, usa *Leviga*; per occhi e zone tonde usa *Cerchio* (contorno liscio) e prova un diametro un po' più grande, appena fuori dal solco |
 | "Le due parti non condividono una faccia di taglio" | per gli incastri seleziona due parti ottenute dallo stesso taglio |
 | Incastro rifiutato ("la sede esce dalla parte") | usa **Posiziona automaticamente** (scarta i punti che escono), oppure riduci altezza, radice o diametro |

@@ -15,6 +15,14 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+### Aggiunto
+- Taglio lungo la superficie, modalità **Anello**: clic su un braccio, una gamba, un dito o il collo e il percorso
+  gira da solo attorno all'arto, anche sul lato nascosto verso il corpo che non si riesce a cliccare. Cliccando
+  sull'attaccatura (es. tra spalla e busto) l'anello si mette di traverso e *Incisione* stacca tutto l'arto con la
+  spalla. **Altro orientamento** propone gli altri anelli possibili attorno allo stesso punto. Se la superficie di
+  taglio non supera le verifiche (superfici a maglia, amigurumi), il taglio riprova da solo con l'anello spostato
+  di pochi decimi di millimetro.
+
 ## [1.11.6] – 2026-12-26
 
 ### Corretto

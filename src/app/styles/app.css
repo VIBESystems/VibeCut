@@ -145,6 +145,7 @@ button.danger { background: #6b2328; border-color: #a33; color: #fff; }
 .tool-options { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
 .tool-options h3 { margin: 10px 0 2px; }
 .segmented.small button { height: 24px; padding: 0 9px; font-size: 12px; }
+.tool-options .segmented.small { display: flex; flex-wrap: wrap; }
 .xform-grid { display: grid; grid-template-columns: auto repeat(3, minmax(0, 1fr)); gap: 4px 5px; align-items: center; font-size: 12px; }
 .xform-grid > span { color: var(--muted); white-space: nowrap; }
 .xform-grid > b { text-align: center; font-size: 11px; }

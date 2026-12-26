@@ -4,6 +4,7 @@
 
 | Data | Versione | Modifica |
 |---|---|---|
+| 2026-12-27 | non rilasciato | Modalità Anello (`EditMode 'ring'`): `src/path/limbRing.ts` (`limbRingsAt`: piano per il clic, asse a ≤ 25° dal piano dello schermo, sezione chiusa più corta che circonda il centro della parte sotto il clic lungo la vista, perimetro ≥ 2·spessore, solido oltre il piano da entrambe le parti; fino a 3 orientamenti distinti > 35°; `shiftRing` sposta il piano lungo l'asse) su `SurfaceQuery.planeSection` (sezione piana con BVH entro una sfera, anelli chiusi concatenati per spigolo). `SurfacePathEditor`: `ringCount`/`nextRing`/`shiftRingBy`; lo strumento ritenta il taglio di un anello spostandolo di ±1…3 spigoli medi (`ModelService.surfaceCut(…, quiet)`, `runOperation` con `quiet`, `notifyError`). Motore di taglio invariato. Test `test:surfacecut`: anello automatico sul braccio che pende e su quello alzato. |
 | 2026-12-26 | non rilasciato | `cutEngine.ts`: `createCrossingTester` nella scelta della superficie di taglio (attraversamenti di tutti i triangoli del cap, rigenerazione con `forbiddenChord` per le corde del contorno che attraversano, ripiego identico alla versione precedente); motivazione e misure in `GEOMETRY-ENGINE.md` "1.11.6". Test `test:surfacecut`: anelli vicino alla spalla. |
 | 2026-12-26 | non rilasciato | `densifyPath(…, 'segment')`: se i due punti hanno `eye` diversi (distanza > 5% di quella occhio–punto: modello girato tra i due clic) il tratto non usa né `eye` né `view` ma la sezione piana con le normali medie (`chordNormal`), come nella 1.10.1. Test `test:surfacecut`: anello attorno al braccio da due viste. |
 | 2026-12-26 | non rilasciato | `moldCut`: gusci di `modello ∩ stampo` che non toccano il contorno (vertici del contorno a distanza > max(1e-3, rEq·1e-3) dalla loro superficie, `touchCount`/`pointTriangleDistance`) tolti dal pezzo e riuniti alla parte principale (`add`), con avviso; schegge < 1e-6 del volume scartate. `SurfacePathEditor.drawView()` richiede |area vettoriale (Newell) · vista| ≥ 0.5·|area|, altrimenti piano medio. Test `test:moldcut`: due cubi, fianco del busto attraverso il braccio. |
@@ -202,6 +203,7 @@ perché una sequenza di aggiornamenti riavvia il servizio più volte in pochi se
 ## Changelog dell'applicazione
 
 ### Non rilasciato
+- Aggiunto: modalità Anello nel taglio lungo la superficie (anello automatico attorno a un arto, anche all'attaccatura della spalla; Altro orientamento; nuovi tentativi con l'anello spostato di poco).
 - Corretto: incisione attorno a un braccio vicino alla spalla rifiutata per un attraversamento della superficie di taglio nell'angolo concavo.
 - Corretto: incisione attorno a un braccio disegnata da più viste rifiutata (tratti tra viste diverse che tornavano indietro).
 - Corretto: taglio a stampo che bucava altre parti del modello attraversate dallo stampo (es. il braccio opposto); anello attorno a un arto di nuovo tagliato lungo il suo asse.
