@@ -15,6 +15,13 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+### Corretto
+- Taglio a stampo: le zone del modello attraversate dallo stampo che non toccano il contorno disegnato (es.
+  l'altro braccio dietro la spalla) restano nella parte principale invece di diventare un buco.
+- Taglio a stampo, direzione automatica: la vista con cui hai disegnato vale solo se il contorno ti sta di
+  fronte; per un anello visto di taglio (attorno a un braccio, a una gamba) torna la direzione perpendicolare
+  al contorno, come prima della 1.11.2.
+
 ## [1.11.3] – 2026-12-26
 
 ### Corretto

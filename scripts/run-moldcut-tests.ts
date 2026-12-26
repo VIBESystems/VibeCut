@@ -15,7 +15,7 @@ import '../src/model/registerAllOperations';
 import { densifyPath } from '../src/path/pathOps';
 import { circleAt, rotateShape, shapePath, snapToRim } from '../src/path/pathShapes';
 import { createSurfaceQuery, type SurfaceQuery } from '../src/path/surfaceQuery';
-import { assert, loadModel, Suite } from './lib/harness';
+import { assert, cube, loadModel, merge, Suite } from './lib/harness';
 import type { MoldCutParams } from '../src/engine/moldCut';
 import { pinParams, pinPlacements } from '../src/app/tools/moldPins';
 
@@ -272,6 +272,38 @@ await T.step('1.11.0 – perno scelto nella bozza (tondo, a D, a L): sul fondo d
     out.push(`${kind}: ${lay.points.length} perno/i, +${(c.d.volumes.aAfter - c.d.volumes.aBefore).toFixed(1)} mm³`);
   }
   return out.join(' · ');
+});
+
+await T.step('zone attraversate dallo stampo che non toccano il contorno: restano nella parte principale', async () => {
+  // cubo separato davanti alla zona: prima finiva nel pezzo staccato
+  const two = store.create(merge(cube(40, [-20, -20, 0]), cube(10, [-5, -40, 15])), 'due cubi');
+  const sq: Vec3[] = [[-8, -20, 12], [8, -20, 12], [8, -20, 28], [-8, -20, 28]];
+  const r = await mold(two, { outline: sq, direction: [0, 1, 0], depth: 2, taper: 0, bevel: 0, gap: 0 });
+  assert(r.ok, r.ok ? '' : r.message);
+  assert(r.data.analyses.every(solid), 'parti non valide');
+  const vp = r.data.volumes.parts[0];
+  assert(Math.abs(vp - 16 * 16 * 2) < 1, `pezzo ${vp} (atteso 512: senza il cubo davanti)`);
+  assert(r.data.warnings.some((w) => /attraversava/.test(w)), 'avviso mancante');
+  // il tuo caso: cerchio sul fianco del busto, stampo lungo −X attraverso il braccio che pende davanti
+  const side = qStd.raycast([0, 0, 55], [1, 0, 0])!;
+  assert(!!side, 'fianco non trovato');
+  const s = circleAt(side.position, 3, qStd, [1, 0, 0])!;
+  const ctrl = pos(shapePath(s, qStd)!);
+  const r2 = await mold(std, { outline: ctrl, direction: [-1, 0, 0], depth: 2, taper: 0, bevel: 0, gap: 0.1 });
+  assert(r2.ok, r2.ok ? '' : r2.message);
+  assert(r2.data.analyses.every(solid), 'parti non valide (busto)');
+  const g = r2.out.geometries[0].stats;
+  const box = r2.out.geometries[0].mesh.positions;
+  let maxX = -Infinity;
+  for (let i = 0; i < box.length; i += 3) maxX = Math.max(maxX, box[i]);
+  // il braccio che pende davanti al fianco (lungo +X): il pezzo non deve arrivarci
+  const arm = qStd.raycast([side.position[0] + 0.5, side.position[1], side.position[2]], [1, 0, 0])!;
+  assert(!!arm, 'braccio non trovato davanti al fianco');
+  assert(maxX < arm.position[0] - 0.5, `il pezzo arriva a x=${maxX.toFixed(1)} (braccio da x=${arm.position[0].toFixed(1)})`);
+  assert(r2.data.warnings.some((w) => /attraversava/.test(w)), 'avviso mancante (busto)');
+  const sum = r2.data.volumes.parts.reduce((a, b) => a + b, 0) + r2.data.volumes.removedByGap;
+  assert(Math.abs(sum - r2.data.volumes.model) / r2.data.volumes.model < 1e-4, 'volumi');
+  return `due cubi: pezzo ${vp.toFixed(1)} mm³ · busto: pezzo ${g.volume.toFixed(1)} mm³ fino a x=${maxX.toFixed(1)}, ${r2.data.warnings.join(' ')}`;
 });
 
 T.finish('moldcut-results.json');

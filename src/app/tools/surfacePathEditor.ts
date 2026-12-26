@@ -308,7 +308,14 @@ export class SurfacePathEditor {
     const l = Math.hypot(s[0], s[1], s[2]);
     // media di versori: lunghezza/n ≈ coseno medio dello scarto (0.85 ≈ entro ~30°)
     if (l < this.points.length * 0.85) return null;
-    return [s[0] / l, s[1] / l, s[2] / l];
+    const v: Vec3 = [s[0] / l, s[1] / l, s[2] / l];
+    // il contorno deve essere visto "di fronte": per un anello attorno a un braccio, visto di
+    // taglio, la direzione giusta è il suo asse (normale del contorno), non la vista — lo stampo
+    // lungo la vista passerebbe attraverso la spalla fino all'altro braccio
+    const a = vectorArea(this.dense.length >= 3 ? this.dense.map((p) => p.position) : this.points.map((p) => p.position));
+    const la = Math.hypot(a[0], a[1], a[2]);
+    if (!(la > 0) || Math.abs(a[0] * v[0] + a[1] * v[1] + a[2] * v[2]) < la * 0.5) return null;
+    return v;
   }
   /** Direzione "verso l'osservatore" del contorno chiuso: di proiezione, della vista del disegno o del piano medio. */
   contourNormal(): Vec3 | null {
@@ -638,4 +645,16 @@ function distToSegment(p: Vec3, a: Vec3, b: Vec3) {
   const L = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2] || 1;
   const t = Math.max(0, Math.min(1, (ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / L));
   return Math.hypot(ap[0] - ab[0] * t, ap[1] - ab[1] * t, ap[2] - ab[2] * t);
+}
+
+/** Area vettoriale (Newell) di un contorno chiuso: direzione = normale del "disco", modulo = area. */
+function vectorArea(pts: Vec3[]): Vec3 {
+  const a: Vec3 = [0, 0, 0];
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i], q = pts[(i + 1) % pts.length];
+    a[0] += (p[1] - q[1]) * (p[2] + q[2]);
+    a[1] += (p[2] - q[2]) * (p[0] + q[0]);
+    a[2] += (p[0] - q[0]) * (p[1] + q[1]);
+  }
+  return [a[0] / 2, a[1] / 2, a[2] / 2];
 }

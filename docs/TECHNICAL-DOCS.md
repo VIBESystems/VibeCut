@@ -4,6 +4,7 @@
 
 | Data | Versione | Modifica |
 |---|---|---|
+| 2026-12-26 | non rilasciato | `moldCut`: gusci di `modello ∩ stampo` che non toccano il contorno (vertici del contorno a distanza > max(1e-3, rEq·1e-3) dalla loro superficie, `touchCount`/`pointTriangleDistance`) tolti dal pezzo e riuniti alla parte principale (`add`), con avviso; schegge < 1e-6 del volume scartate. `SurfacePathEditor.drawView()` richiede |area vettoriale (Newell) · vista| ≥ 0.5·|area|, altrimenti piano medio. Test `test:moldcut`: due cubi, fianco del busto attraverso il braccio. |
 | 2026-12-26 | non rilasciato | `ViewPoint.eye` (posizione della camera nello spazio locale al clic, `SurfacePathEditor.eyeLocal()`): in `densifyPath(…, 'segment')` il punto medio del tratto è il primo incontro del raggio occhio→corda (`eyeHit`; se lontano dal tratto si riparte appena prima della corda, poi punto più vicino) → il tratto giace nel piano (occhio, a, b), dritto sullo schermo. Senza `eye` resta `frontHit`, ora con portata metà corda + 2 spigoli. |
 | 2026-12-26 | non rilasciato | `SurfacePathEditor.drawView()`: media delle `view` dei punti di controllo (null se manca o se le viste divergono, coseno medio < 0.85); `contourNormal()` la usa prima del piano medio (PCA) → direzione automatica dello stampo e di *Adatta al bordo* = vista del disegno (il piano medio su superfici curve tagliava oltre il contorno). |
 | 2026-12-15 | 1.11.1 | `densifyPath(…, 'segment')`: i punti scelti a mano portano `view` (direzione verso l'osservatore al clic, `ViewPoint` in `pathOps.ts`): il tratto è la sezione col piano che contiene la vista, preso sulla superficie visibile (`frontHit`); senza `view` (Leviga, Ricampiona, percorsi vecchi) restano le normali medie. |
@@ -199,6 +200,7 @@ perché una sequenza di aggiornamenti riavvia il servizio più volte in pochi se
 ## Changelog dell'applicazione
 
 ### Non rilasciato
+- Corretto: taglio a stampo che bucava altre parti del modello attraversate dallo stampo (es. il braccio opposto); anello attorno a un arto di nuovo tagliato lungo il suo asse.
 - Corretto: in Disegna la linea tra due clic segue esattamente la superficie visibile sotto la linea dritta sullo schermo (prima poteva infilarsi nelle pieghe o saltare su un'altra parte del modello).
 - Corretto: taglio a stampo di un contorno disegnato a mano esteso oltre la zona scelta (direzione automatica = vista del disegno).
 

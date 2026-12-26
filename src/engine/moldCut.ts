@@ -361,7 +361,7 @@ export interface MoldCutResult {
   warnings: string[];
 }
 
-type M = { intersect(o: M): M; subtract(o: M): M; volume(): number; isEmpty(): boolean; decompose(): M[]; getMesh(): { vertProperties: Float32Array; triVerts: Uint32Array; numProp: number }; delete(): void; status(): string };
+type M = { add(o: M): M; intersect(o: M): M; subtract(o: M): M; volume(): number; isEmpty(): boolean; decompose(): M[]; getMesh(): { vertProperties: Float32Array; triVerts: Uint32Array; numProp: number }; delete(): void; status(): string };
 
 function toMan(w: ManifoldWasm, m: IndexedMesh): M {
   const mesh = new w.Mesh({ numProp: 3, vertProperties: new Float32Array(m.positions), triVerts: new Uint32Array(m.indices) });
@@ -375,6 +375,57 @@ function fromMan(m: M): IndexedMesh {
   const positions = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) positions[3 * i + c] = g.vertProperties[i * np + c];
   return { positions, indices: new Uint32Array(g.triVerts) };
+}
+
+/** Quanti punti stanno entro `tol` dalla superficie della mesh (distanza punto–triangolo). */
+function touchCount(m: IndexedMesh, pts: Vec3[], tol: number): number {
+  const P = m.positions, I = m.indices;
+  let n = 0;
+  for (const p of pts) {
+    for (let t = 0; t < I.length; t += 3) {
+      const a = 3 * I[t], b = 3 * I[t + 1], c = 3 * I[t + 2];
+      // scarto rapido con la bounding box del triangolo
+      if (p[0] < Math.min(P[a], P[b], P[c]) - tol || p[0] > Math.max(P[a], P[b], P[c]) + tol) continue;
+      if (p[1] < Math.min(P[a + 1], P[b + 1], P[c + 1]) - tol || p[1] > Math.max(P[a + 1], P[b + 1], P[c + 1]) + tol) continue;
+      if (p[2] < Math.min(P[a + 2], P[b + 2], P[c + 2]) - tol || p[2] > Math.max(P[a + 2], P[b + 2], P[c + 2]) + tol) continue;
+      if (pointTriangleDistance(p, [P[a], P[a + 1], P[a + 2]], [P[b], P[b + 1], P[b + 2]], [P[c], P[c + 1], P[c + 2]]) <= tol) {
+        n++;
+        break;
+      }
+    }
+  }
+  return n;
+}
+
+/** Distanza di p dal triangolo abc (Ericson, Real-Time Collision Detection §5.1.5). */
+function pointTriangleDistance(p: Vec3, a: Vec3, b: Vec3, c: Vec3): number {
+  const sub = (u: Vec3, v: Vec3): Vec3 => [u[0] - v[0], u[1] - v[1], u[2] - v[2]];
+  const ab = sub(b, a), ac = sub(c, a), ap = sub(p, a);
+  const d1 = dot(ab, ap), d2 = dot(ac, ap);
+  const at = (q: Vec3) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+  if (d1 <= 0 && d2 <= 0) return at(a);
+  const bp = sub(p, b), d3 = dot(ab, bp), d4 = dot(ac, bp);
+  if (d3 >= 0 && d4 <= d3) return at(b);
+  const vc = d1 * d4 - d3 * d2;
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) {
+    const v = d1 / (d1 - d3);
+    return at([a[0] + ab[0] * v, a[1] + ab[1] * v, a[2] + ab[2] * v]);
+  }
+  const cp = sub(p, c), d5 = dot(ab, cp), d6 = dot(ac, cp);
+  if (d6 >= 0 && d5 <= d6) return at(c);
+  const vb = d5 * d2 - d1 * d6;
+  if (vb <= 0 && d2 >= 0 && d6 <= 0) {
+    const w = d2 / (d2 - d6);
+    return at([a[0] + ac[0] * w, a[1] + ac[1] * w, a[2] + ac[2] * w]);
+  }
+  const va = d3 * d6 - d5 * d4;
+  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
+    const w = (d4 - d3) / (d4 - d3 + (d5 - d6));
+    return at([b[0] + (c[0] - b[0]) * w, b[1] + (c[1] - b[1]) * w, b[2] + (c[2] - b[2]) * w]);
+  }
+  const den = 1 / (va + vb + vc);
+  const v = vb * den, w = vc * den;
+  return at([a[0] + ab[0] * v + ac[0] * w, a[1] + ab[1] * v + ac[1] * w, a[2] + ab[2] * v + ac[2] * w]);
 }
 
 /** Esegue il taglio a stampo. */
@@ -436,6 +487,36 @@ export function moldCut(w: ManifoldWasm, model: IndexedMesh, p: MoldCutParams, m
     }
     let piece = A.intersect(Cp), rest = A.subtract(C);
     trash.push(piece, rest);
+    // lo stampo attraversa il modello lungo la direzione di taglio: le zone che incontra ma che
+    // non toccano il contorno disegnato (es. l'altro braccio dietro la spalla) restano al loro
+    // posto, invece di diventare un buco nella parte principale
+    const full = A.intersect(C);
+    trash.push(full);
+    const fullShells = full.decompose();
+    trash.push(...fullShells);
+    if (fullShells.length > 1) {
+      // vertici del contorno usati dallo stampo: stanno sulla superficie del modello E sulle pareti
+      // → esattamente sulla superficie della zona tagliata dal contorno
+      const fr = cutter.frame;
+      const ctrl = fr.poly.map(([x, y], i) => [0, 1, 2].map((c) => fr.e1[c] * x + fr.e2[c] * y + fr.d[c] * fr.hs[i]) as Vec3);
+      const step = Math.max(1, Math.floor(ctrl.length / 64));
+      const probe = ctrl.filter((_, i) => i % step === 0);
+      const tol = Math.max(1e-3, fr.rEq * 1e-3);
+      const near = fullShells.map((sh) => touchCount(fromMan(sh), probe, tol));
+      const best = Math.max(...near);
+      const stray = fullShells.filter((_, i) => near[i] < Math.max(1, best * 0.05));
+      if (stray.length && stray.length < fullShells.length) {
+        let S = stray[0];
+        for (let i = 1; i < stray.length; i++) {
+          S = S.add(stray[i]);
+          trash.push(S);
+        }
+        piece = piece.subtract(S);
+        rest = rest.add(S);
+        trash.push(piece, rest);
+        warnings.push(`Lo stampo attraversava anche ${stray.length === 1 ? "un'altra zona" : `${stray.length} altre zone`} del modello lungo la direzione di taglio: ${stray.length === 1 ? 'è rimasta' : 'sono rimaste'} nella parte principale.`);
+      }
+    }
     const v0 = piece.volume() + rest.volume();
     // smusso del bordo visibile: la scanalatura a V viene tolta da entrambe le parti
     const groove = buildEdgeGroove(p, minStep);
@@ -449,8 +530,19 @@ export function moldCut(w: ManifoldWasm, model: IndexedMesh, p: MoldCutParams, m
     }
     if (piece.isEmpty() || piece.volume() < vModel * 1e-7) throw new MoldCutError('Lo stampo non racchiude nessuna parte del modello: controlla direzione e profondità.');
     if (rest.isEmpty()) throw new MoldCutError('Lo stampo racchiude tutto il modello: riduci il contorno o la profondità.');
-    const pieceShells = piece.decompose();
+    let pieceShells = piece.decompose();
     trash.push(...pieceShells);
+    // schegge microscopiche rimaste dalla sottrazione delle zone attraversate
+    const big = pieceShells.filter((x) => x.volume() > vModel * 1e-6);
+    if (big.length < pieceShells.length && big.length) {
+      let K = big[0];
+      for (let i = 1; i < big.length; i++) {
+        K = K.add(big[i]);
+        trash.push(K);
+      }
+      piece = K;
+      pieceShells = big;
+    }
     if (pieceShells.length > 1) warnings.push(`Il pezzo staccato è formato da ${pieceShells.length} parti separate: lo stampo attraversa anche altre zone del modello lungo la direzione di taglio (es. qualcosa davanti alla zona). Controlla il risultato.`);
     const vPiece = piece.volume(), vRest = rest.volume();
     // fondo della sede: faccia piana per gli incastri (normale dalla sede verso il pezzo)

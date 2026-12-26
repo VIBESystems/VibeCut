@@ -192,7 +192,9 @@ taglio che non deve essere piana.
    lungo la direzione da cui guardi il modello (anteprima arancione) e il pezzo viene staccato con bordo dritto
    e **fondo piatto**, anche su modelli bitorzoluti. *Direzione*: **Usa la vista attuale** (gira prima la vista
    come vuoi tagliare) oppure **Automatica** (per un contorno disegnato a mano: la vista con cui hai messo i punti, così il
-   pezzo è esattamente la zona che hai visto e cliccato; per cerchio, ellisse e contorno liscio: perpendicolare al contorno). Regola **Profondità** (quanto
+   pezzo è esattamente la zona che hai visto e cliccato; per un anello attorno a un braccio o a una gamba, visto di
+   taglio, e per cerchio, ellisse e contorno liscio: perpendicolare al contorno). Le altre parti del modello che lo
+   stampo attraversa senza toccare il contorno restano nella parte principale. Regola **Profondità** (quanto
    scende il fondo oltre il punto più profondo del contorno), **Svasatura %** (il fondo si restringe: il
    pezzo si sfila meglio), **Smusso del fondo**, **Smusso del bordo** (una scanalatura a 45° sul bordo visibile,
    larga tanto per lato sul pezzo e sulla sede: nasconde la giunzione; anello rosso nell'anteprima) e **Gioco** (il pezzo resta un po' più piccolo della sede, per
