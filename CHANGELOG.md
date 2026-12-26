@@ -15,6 +15,8 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+## [1.11.5] – 2026-12-26
+
 ### Corretto
 - Incisione attorno a un braccio (o a una gamba) disegnata girando il modello: il tratto tra un punto messo
   davanti e uno messo dietro tornava indietro sulla superficie e il taglio veniva rifiutato. Ora i tratti tra
