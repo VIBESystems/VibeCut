@@ -12,7 +12,7 @@ import {
   Vector3,
 } from 'three';
 import type { SurfacePoint, Vec3 } from '../../engine/types';
-import { densifyPath, resamplePath, smoothPath } from '../../path/pathOps';
+import { densifyPath, resamplePath, smoothPath, type ViewPoint } from '../../path/pathOps';
 import { autoPointCount, circleAt, CONTOUR_LEVELS, fitShape, moveShape, planarDistance, projectAlong, rotateShape, shapePath, smoothContour, snapToRim, type ContourLevel, type PathShape } from '../../path/pathShapes';
 import { createSurfaceQuery, type SurfaceQuery } from '../../path/surfaceQuery';
 import type { SceneViewer } from '../../viewer/SceneViewer';
@@ -291,9 +291,33 @@ export class SurfacePathEditor {
   shapePointCount(): number {
     return this.shape && this.query ? this.shape.count ?? autoPointCount(this.shape, this.query) : this.points.length;
   }
-  /** Direzione "verso l'osservatore" del contorno chiuso: quella di proiezione o del piano medio. */
+  /**
+   * Direzione media della vista (verso l'osservatore) con cui sono stati messi i punti del
+   * contorno chiuso; null se i punti non la conservano (levigati, ricampionati, …) o se sono stati
+   * messi da viste troppo diverse (es. girando attorno al modello: lì vale il piano medio).
+   */
+  drawView(): Vec3 | null {
+    if (!this.closed || this.points.length < 3) return null;
+    const s: Vec3 = [0, 0, 0];
+    for (const p of this.points as ViewPoint[]) {
+      if (!p.view) return null;
+      s[0] += p.view[0];
+      s[1] += p.view[1];
+      s[2] += p.view[2];
+    }
+    const l = Math.hypot(s[0], s[1], s[2]);
+    // media di versori: lunghezza/n ≈ coseno medio dello scarto (0.85 ≈ entro ~30°)
+    if (l < this.points.length * 0.85) return null;
+    return [s[0] / l, s[1] / l, s[2] / l];
+  }
+  /** Direzione "verso l'osservatore" del contorno chiuso: di proiezione, della vista del disegno o del piano medio. */
   contourNormal(): Vec3 | null {
     if (this.projDir) return this.projDir;
+    // contorno disegnato a mano: la vista con cui sono stati messi i punti. Il piano medio dei
+    // punti su una superficie curva (petto, testa, braccio) è inclinato rispetto a ciò che si
+    // vedeva: lo stampo estruso lungo quella normale tagliava oltre la zona disegnata
+    const v = this.drawView();
+    if (v) return v;
     if (!this.closed || this.points.length < 5) return null;
     const pts = this.dense.map((p) => p.position);
     const c = pts.reduce((a, p) => [a[0] + p[0] / pts.length, a[1] + p[1] / pts.length, a[2] + p[2] / pts.length] as Vec3, [0, 0, 0] as Vec3);

@@ -15,6 +15,12 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+### Corretto
+- Taglio a stampo con un contorno disegnato a mano: il pezzo staccato è esattamente la zona disegnata. Prima lo
+  stampo veniva estruso lungo il piano medio dei punti, che su superfici curve (petto, testa, braccio) è
+  inclinato rispetto alla vista: il taglio andava oltre i punti scelti. Ora la direzione automatica è la vista
+  con cui hai messo i punti.
+
 ## [1.11.1] – 2026-12-15
 
 ### Corretto

@@ -191,7 +191,8 @@ taglio che non deve essere piana.
 6. *Taglio* – metodo **Stampo (consigliato)**: il contorno viene estruso come una **formina per biscotti**
    lungo la direzione da cui guardi il modello (anteprima arancione) e il pezzo viene staccato con bordo dritto
    e **fondo piatto**, anche su modelli bitorzoluti. *Direzione*: **Usa la vista attuale** (gira prima la vista
-   come vuoi tagliare) oppure **Automatica** (perpendicolare al contorno). Regola **Profondità** (quanto
+   come vuoi tagliare) oppure **Automatica** (per un contorno disegnato a mano: la vista con cui hai messo i punti, così il
+   pezzo è esattamente la zona che hai visto e cliccato; per cerchio, ellisse e contorno liscio: perpendicolare al contorno). Regola **Profondità** (quanto
    scende il fondo oltre il punto più profondo del contorno), **Svasatura %** (il fondo si restringe: il
    pezzo si sfila meglio), **Smusso del fondo**, **Smusso del bordo** (una scanalatura a 45° sul bordo visibile,
    larga tanto per lato sul pezzo e sulla sede: nasconde la giunzione; anello rosso nell'anteprima) e **Gioco** (il pezzo resta un po' più piccolo della sede, per
