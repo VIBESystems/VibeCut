@@ -15,6 +15,8 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+## [1.11.4] – 2026-12-26
+
 ### Corretto
 - Taglio a stampo: le zone del modello attraversate dallo stampo che non toccano il contorno disegnato (es.
   l'altro braccio dietro la spalla) restano nella parte principale invece di diventare un buco.
