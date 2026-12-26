@@ -479,4 +479,39 @@ await T.step('anello attorno al braccio disegnato da due viste (davanti e dietro
   return out.join(' · ');
 });
 
+await T.step('anelli attorno al braccio vicino alla spalla: la superficie di taglio non attraversa il modello nell\'angolo concavo', async () => {
+  // prima la scelta della superficie di taglio guardava solo i triangoli interni: all'attaccatura
+  // un triangolo sul contorno passava appena sotto la pelle e il taglio veniva rifiutato
+  const nrm = (v: Vec3): Vec3 => { const l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; };
+  const d3 = (a: Vec3, b: Vec3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  /** anello disegnato da due viste (davanti e dietro), come in Disegna */
+  const twoViewRing = (center: Vec3, axis: Vec3, N: number): SurfacePoint[] => {
+    const a = nrm(axis);
+    const u = nrm(cross(Math.abs(a[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], a)), v = cross(a, u);
+    const camF: Vec3 = [center[0] + 40, -250, center[2] + 60], camB: Vec3 = [center[0] - 40, 250, center[2] + 40];
+    const seen = (e: Vec3, p: Vec3) => { const h = qStd.raycast(e, nrm([p[0] - e[0], p[1] - e[1], p[2] - e[2]]), 1e6); return !!h && d3(h.position, p) < 0.05; };
+    const pts: SurfacePoint[] = [];
+    for (let i = 0; i < N; i++) {
+      const t = (i / N) * 2 * Math.PI, w = 0.1 * Math.sin(2 * t);
+      const h = qStd.raycast(center, nrm([u[0] * Math.cos(t) + v[0] * Math.sin(t) + a[0] * w, u[1] * Math.cos(t) + v[1] * Math.sin(t) + a[1] * w, u[2] * Math.cos(t) + v[2] * Math.sin(t) + a[2] * w]), 60)!;
+      let e = h.position[1] < center[1] ? camF : camB;
+      if (!seen(e, h.position)) e = e === camF ? camB : camF;
+      pts.push({ position: h.position, faceIndex: h.faceIndex, view: nrm([e[0] - h.position[0], e[1] - h.position[1], e[2] - h.position[2]]), eye: e } as SurfacePoint);
+    }
+    return pts;
+  };
+  const sh: Vec3 = [-16, 0, 80], el: Vec3 = [-30, 2, 92];
+  const ax: Vec3 = [el[0] - sh[0], el[1] - sh[1], el[2] - sh[2]];
+  const out: string[] = [];
+  for (const [t, n] of [[0.15, 12], [0.25, 12], [0.45, 8]] as const) {
+    const c: Vec3 = [sh[0] + ax[0] * t, sh[1] + ax[1] * t, sh[2] + ax[2] * t];
+    const r = await cut(std, densifyPath(twoViewRing(c, ax, n), true, qStd, undefined, 'segment'), true);
+    assert(r.ok, r.ok ? '' : `t=${t}, ${n} punti: ${r.message}`);
+    assert(r.data.analyses.every(solid), `t=${t}: parti non valide`);
+    out.push(`t=${t} ${n} punti: braccio ${r.out.geometries[0].stats.volume.toFixed(0)} mm³`);
+  }
+  return out.join(' · ');
+});
+
 T.finish('surfacecut-results.json');

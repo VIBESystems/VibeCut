@@ -7,6 +7,8 @@ import { analyzeTopology, type TopologyReport } from './meshValidation';
 import { findSelfIntersections, type SelfIntersectionReport } from './selfIntersection';
 import { CutError, type IndexedMesh, type SurfacePoint, type Vec3 } from './types';
 import { dist, symmetricEigen3 } from './vec';
+import { BufferAttribute, BufferGeometry, Vector3 } from 'three';
+import { ExtendedTriangle, MeshBVH } from 'three-mesh-bvh';
 
 /**
  * Orchestratore del taglio lungo un percorso chiuso disegnato sulla superficie.
@@ -244,6 +246,28 @@ export function cutMeshAlongPath(input: IndexedMesh, path: SurfacePoint[], opts:
     } else warnings.push('Fondo piatto non applicabile: il percorso gira attorno a un arto o a una parte sporgente (serve un contorno "a disco", es. occhio o bocca). Usata la superficie di taglio normale.');
   }
   const tester = opts.checkCapContainment !== false && inputTopo.closed ? createInsideTester(input) : null;
+  // attraversamenti della superficie di taglio con il modello (dopo la Fase 0, docs/GEOMETRY-ENGINE.md
+  // "1.11.6"): il contenimento prova solo i triangoli interni del cap; in una zona concava (attaccatura
+  // braccio/spalla) un triangolo che parte dal contorno può passare appena sotto la superficie e il
+  // taglio veniva rifiutato dalla verifica finale anche se un altro candidato era valido
+  const contactTolSel = Math.min(0.05, 0.25 * targetEdge);
+  const crossings = tester && opts.checkSelfIntersections ? createCrossingTester(dm, contactTolSel) : null;
+  /** primo candidato con contenimento valido: la scelta della versione precedente, se nessuno è privo di attraversamenti */
+  // corde tra vertici non consecutivi del contorno già collegati sulla superficie
+  const baseForbidden = (i: number, j: number) => Math.abs(i - j) !== 1 && Math.abs(i - j) !== loop.length - 1 && dm.hasEdge(loop[i], loop[j]);
+  const capOpts = (cand: (typeof candidates)[number]) => ({ targetEdge, normal: cand.normal, sag: cand.sag, flat: cand.flat });
+  /** contenimento (stesso campionamento del ciclo dei candidati) di una superficie rigenerata */
+  const containedCap = (c: ReturnType<typeof buildCap>): boolean => {
+    if (!tester) return true;
+    for (const tr of c.triangles) {
+      if (tr[0] < c.boundaryCount || tr[1] < c.boundaryCount || tr[2] < c.boundaryCount) continue;
+      const a = c.positions[tr[0]], b = c.positions[tr[1]], d = c.positions[tr[2]];
+      if (tester.votes([(a[0] + b[0] + d[0]) / 3, (a[1] + b[1] + d[1]) / 3, (a[2] + b[2] + d[2]) / 3]) !== 3) return false;
+    }
+    return true;
+  };
+  let foundOk = false;
+  let containOnly: { c: ReturnType<typeof buildCap>; cand: (typeof candidates)[number]; rep: ContainmentReport } | null = null;
   let cap: ReturnType<typeof buildCap> | null = null;
   let capCand: (typeof candidates)[number] | null = null;
   let capContainment: ContainmentReport | undefined;
@@ -253,14 +277,7 @@ export function cutMeshAlongPath(input: IndexedMesh, path: SurfacePoint[], opts:
     for (const cand of candidates) {
       let c: ReturnType<typeof buildCap>;
       try {
-        c = buildCap(loopPos, {
-          targetEdge,
-          normal: cand.normal,
-          sag: cand.sag,
-          flat: cand.flat,
-          // corde tra vertici non consecutivi del contorno già collegati sulla superficie
-          forbiddenChord: (i, j) => Math.abs(i - j) !== 1 && Math.abs(i - j) !== loop.length - 1 && dm.hasEdge(loop[i], loop[j]),
-        });
+        c = buildCap(loopPos, { ...capOpts(cand), forbiddenChord: baseForbidden });
       } catch (e) {
         firstError ??= e;
         capAttempts.push(`${cand.label}: proiezione non valida`);
@@ -301,8 +318,32 @@ export function cutMeshAlongPath(input: IndexedMesh, path: SurfacePoint[], opts:
         } else ambiguous++;
       }
       const rep: ContainmentReport = { tested, inside, outside, ambiguous, samplesOutside, ms: performance.now() - t0c };
-      const ok = outside === 0 && ambiguous === 0;
-      capAttempts.push(`${cand.label}: ${ok ? 'interno al solido' : `${outside + ambiguous}/${tested} punti fuori o ambigui`}`);
+      const contained = outside === 0 && ambiguous === 0;
+      let nx = 0;
+      if (contained && crossings) {
+        let r = crossings(c);
+        // triangolo che attraversa con una corda tra due vertici del contorno ("orecchia" in un angolo
+        // concavo): si rigenera la superficie vietando quelle corde (vengono suddivise con un vertice
+        // interno); il contorno e il resto della superficie non cambiano
+        const extra = new Set<number>();
+        for (let retry = 0; retry < 3 && r.count > 0 && r.chords.length; retry++) {
+          for (const [i, j] of r.chords) extra.add(i < j ? i * loop.length + j : j * loop.length + i);
+          try {
+            const c2 = buildCap(loopPos, { ...capOpts(cand), forbiddenChord: (i, j) => baseForbidden(i, j) || extra.has(i < j ? i * loop.length + j : j * loop.length + i) });
+            const r2 = crossings(c2);
+            if (r2.count < r.count && containedCap(c2)) {
+              c = c2;
+              r = r2;
+            } else break;
+          } catch {
+            break;
+          }
+        }
+        nx = r.count;
+      }
+      const ok = contained && nx === 0;
+      if (contained && !ok && !containOnly) containOnly = { c, cand, rep };
+      capAttempts.push(`${cand.label}: ${ok ? 'interno al solido' : contained ? `interno ma attraversa la superficie (${nx} triangoli)` : `${outside + ambiguous}/${tested} punti fuori o ambigui`}`);
       // ripiego se nessun candidato è valido: il primo candidato NON piatto (comportamento validato)
       if (!cap || (capCand?.flat && !cand.flat)) {
         cap = c;
@@ -313,11 +354,19 @@ export function cutMeshAlongPath(input: IndexedMesh, path: SurfacePoint[], opts:
         cap = c;
         capCand = cand;
         capContainment = rep;
+        foundOk = true;
         break;
       }
     }
+    // nessun candidato privo di attraversamenti: come prima, il primo con contenimento valido
+    if (!foundOk && containOnly) {
+      cap = containOnly.c;
+      capCand = containOnly.cand;
+      capContainment = containOnly.rep;
+    }
   } finally {
     tester?.dispose();
+    crossings?.dispose();
   }
   if (!cap) throw firstError ?? new CutError('CAP_FAILED', 'Impossibile generare la superficie di taglio.');
   const flatApplied = !!capCand?.flat;
@@ -540,6 +589,58 @@ function contactAtContour(mesh: { positions: ArrayLike<number>; indices: ArrayLi
     }
     return false;
   };
+}
+
+/**
+ * Conta i triangoli della superficie di taglio che attraversano la superficie del modello (stesso
+ * criterio della verifica finale: niente coppie con un vertice in comune, contatti sul contorno entro
+ * `tol` ignorati). Posizioni in Float32 come nelle parti assemblate.
+ */
+function createCrossingTester(dm: DynamicMesh, tol: number): ((c: CapResult) => { count: number; chords: [number, number][] }) & { dispose(): void } {
+  const pos = new Float32Array(dm.nV * 3);
+  for (let i = 0; i < dm.nV * 3; i++) pos[i] = dm.pos[i];
+  const geo = new BufferGeometry();
+  geo.setAttribute('position', new BufferAttribute(pos, 3));
+  geo.setIndex(new BufferAttribute(new Uint32Array(dm.tri.subarray(0, 3 * dm.nF)), 1));
+  const bvh = new MeshBVH(geo, { indirect: true, verbose: false });
+  const capTri = new ExtendedTriangle();
+  const f = Math.fround;
+  const fn = ((c: CapResult) => {
+    let n = 0;
+    const chords: [number, number][] = [];
+    const nb = c.boundaryCount;
+    const P = c.positions.map((p) => [f(p[0]), f(p[1]), f(p[2])] as Vec3);
+    for (const tr of c.triangles) {
+      const a = P[tr[0]], b = P[tr[1]], d = P[tr[2]];
+      capTri.set(new Vector3(...a), new Vector3(...b), new Vector3(...d));
+      capTri.needsUpdate = true;
+      const bnd = tr.filter((k) => k < c.boundaryCount).map((k) => P[k]);
+      let hit = false;
+      bvh.shapecast({
+        intersectsBounds: (box) => box.intersectsTriangle(capTri),
+        intersectsTriangle: (t) => {
+          const sv = [t.a, t.b, t.c];
+          for (const q of [a, b, d]) for (const v of sv) if (q[0] === v.x && q[1] === v.y && q[2] === v.z) return false;
+          for (const q of bnd) for (const v of sv) if (Math.hypot(q[0] - v.x, q[1] - v.y, q[2] - v.z) < tol) return false;
+          if (capTri.intersectsTriangle(t, undefined, true)) {
+            hit = true;
+            return true;
+          }
+          return false;
+        },
+      });
+      if (hit) {
+        n++;
+        for (let k = 0; k < 3; k++) {
+          const i = tr[k], j = tr[(k + 1) % 3];
+          if (i < nb && j < nb && Math.abs(i - j) !== 1 && Math.abs(i - j) !== nb - 1) chords.push([i, j]);
+        }
+      }
+    }
+    return { count: n, chords };
+  }) as ((c: CapResult) => { count: number; chords: [number, number][] }) & { dispose(): void };
+  fn.dispose = () => geo.dispose();
+  return fn;
 }
 
 function newellNormal(loop: Vec3[]): Vec3 {

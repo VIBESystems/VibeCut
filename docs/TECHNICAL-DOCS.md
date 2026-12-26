@@ -4,6 +4,7 @@
 
 | Data | Versione | Modifica |
 |---|---|---|
+| 2026-12-26 | non rilasciato | `cutEngine.ts`: `createCrossingTester` nella scelta della superficie di taglio (attraversamenti di tutti i triangoli del cap, rigenerazione con `forbiddenChord` per le corde del contorno che attraversano, ripiego identico alla versione precedente); motivazione e misure in `GEOMETRY-ENGINE.md` "1.11.6". Test `test:surfacecut`: anelli vicino alla spalla. |
 | 2026-12-26 | non rilasciato | `densifyPath(…, 'segment')`: se i due punti hanno `eye` diversi (distanza > 5% di quella occhio–punto: modello girato tra i due clic) il tratto non usa né `eye` né `view` ma la sezione piana con le normali medie (`chordNormal`), come nella 1.10.1. Test `test:surfacecut`: anello attorno al braccio da due viste. |
 | 2026-12-26 | non rilasciato | `moldCut`: gusci di `modello ∩ stampo` che non toccano il contorno (vertici del contorno a distanza > max(1e-3, rEq·1e-3) dalla loro superficie, `touchCount`/`pointTriangleDistance`) tolti dal pezzo e riuniti alla parte principale (`add`), con avviso; schegge < 1e-6 del volume scartate. `SurfacePathEditor.drawView()` richiede |area vettoriale (Newell) · vista| ≥ 0.5·|area|, altrimenti piano medio. Test `test:moldcut`: due cubi, fianco del busto attraverso il braccio. |
 | 2026-12-26 | non rilasciato | `ViewPoint.eye` (posizione della camera nello spazio locale al clic, `SurfacePathEditor.eyeLocal()`): in `densifyPath(…, 'segment')` il punto medio del tratto è il primo incontro del raggio occhio→corda (`eyeHit`; se lontano dal tratto si riparte appena prima della corda, poi punto più vicino) → il tratto giace nel piano (occhio, a, b), dritto sullo schermo. Senza `eye` resta `frontHit`, ora con portata metà corda + 2 spigoli. |
@@ -201,6 +202,7 @@ perché una sequenza di aggiornamenti riavvia il servizio più volte in pochi se
 ## Changelog dell'applicazione
 
 ### Non rilasciato
+- Corretto: incisione attorno a un braccio vicino alla spalla rifiutata per un attraversamento della superficie di taglio nell'angolo concavo.
 - Corretto: incisione attorno a un braccio disegnata da più viste rifiutata (tratti tra viste diverse che tornavano indietro).
 - Corretto: taglio a stampo che bucava altre parti del modello attraversate dallo stampo (es. il braccio opposto); anello attorno a un arto di nuovo tagliato lungo il suo asse.
 - Corretto: in Disegna la linea tra due clic segue esattamente la superficie visibile sotto la linea dritta sullo schermo (prima poteva infilarsi nelle pieghe o saltare su un'altra parte del modello).

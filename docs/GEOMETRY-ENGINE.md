@@ -271,6 +271,36 @@ parte principale, asse = −normale della faccia di taglio (che va dalla sede al
 è sottile), posizioni da `autoLayout` (1 perno a D/L, 1–3 cilindrici); applicato con `applyConnectors` dopo il
 taglio. Test in `test:moldcut`: occhio con profondità 2 e gioco 0,15, perni tondo/D/L validi.
 
+### 1.11.6 – superficie di taglio negli angoli concavi (attaccatura braccio/spalla)
+
+**Necessità.** Un anello attorno al braccio vicino alla spalla veniva rifiutato dalla verifica finale
+("nessuna auto-intersezione introdotta dal taglio") anche con un percorso pulito: 1 sola coppia di triangoli.
+Causa: nella scelta della superficie di taglio il contenimento campiona solo i triangoli **interni** del cap
+(quelli con vertici sul contorno vengono saltati, §5). In un angolo concavo del contorno il cap poteva
+contenere un'"orecchia": un triangolo con una corda tra due vertici del contorno non consecutivi, che
+passava ~0,15 mm sotto la superficie vicino al vertice saltato. Il candidato superava il contenimento,
+veniva scelto e la verifica finale lo rifiutava.
+
+**Modifica (`cutEngine.ts`).**
+- `createCrossingTester(dm, tol)`: BVH della mesh incisa (una volta per taglio) e test triangolo–triangolo
+  di **tutti** i triangoli del cap contro la superficie, con lo stesso criterio della verifica finale
+  (Float32, coppie con un vertice in comune escluse, contatti sul contorno entro `min(0,05, 0,25·spigolo)`
+  ignorati).
+- Un candidato è valido solo se contenimento **e** assenza di attraversamenti sono soddisfatti.
+- Se un candidato contenuto attraversa la superficie con triangoli che hanno corde tra vertici del
+  contorno, il cap viene rigenerato con quelle corde in `forbiddenChord` (vengono suddivise con un vertice
+  interno, come le corde già collegate sulla superficie), fino a 3 volte, purché gli attraversamenti
+  diminuiscano e il contenimento resti valido.
+- Se nessun candidato è privo di attraversamenti si usa il primo con contenimento valido: **la stessa
+  scelta della versione precedente** (il risultato non può peggiorare). Se il primo candidato è valido
+  il risultato è identico a prima.
+
+**Effetto.** Anelli disegnati da due viste sul braccio alzato del modello di prova, vicino alla spalla
+(5 posizioni × 8/12/20 punti): riusciti da 9/15 a 13/15; anello orizzontale a quota 85 con 12 punti ora
+riuscito. I 2 casi restanti cadono nella piega dell'ascella (percorso sulla superficie più lungo del 40%
+della corda): con 8 o 20 punti nelle stesse posizioni riescono. Costo: +0,5 s su 590 k triangoli (test
+"alta densità"). Test: `test:surfacecut` "anelli attorno al braccio vicino alla spalla".
+
 ### Altri moduli del motore (Fasi 3–8)
 | Modulo | Funzione |
 |---|---|
