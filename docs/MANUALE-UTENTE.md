@@ -176,7 +176,8 @@ taglio che non deve essere piana.
    Modalità **Anello** (per staccare un braccio, una gamba, un dito, la testa): clic sull'arto e il percorso
    gira da solo tutto attorno, passando per il punto cliccato, anche sul lato verso il corpo che non si riesce
    a cliccare. Per staccarlo **dalla spalla** clicca proprio sull'attaccatura con il busto: l'anello si mette di
-   traverso e con *Incisione* il pezzo staccato è tutto l'arto con la spalla. Se l'anello non è quello che
+   traverso e il pezzo staccato è tutto l'arto con la spalla (un anello si taglia sempre con l'*Incisione*: lo
+   *Stampo* attraverserebbe il corpo). Se l'anello non è quello che
    vuoi (es. orizzontale sotto la spalla) premi **Altro orientamento**, oppure clicca un po' più in là: l'anello
    compare subito, prima del taglio. Cliccando su una parte che non è a forma di tubo (una testa di leone, un
    disco in rilievo) l'anello può circondare solo quella sporgenza: guarda sempre l'anello prima di tagliare.

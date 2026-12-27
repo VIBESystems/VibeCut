@@ -22,6 +22,8 @@ export interface SavedPath {
   componentId: string;
   points: SurfacePoint[];
   closed: boolean;
+  /** percorso nato da un Anello (assente nei progetti precedenti) */
+  ring?: boolean;
 }
 
 let editor: SurfacePathEditor | null = null;
@@ -68,7 +70,8 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
   const [autoSmooth, setAutoSmooth] = useState(kept.autoSmooth);
   const [result, setResult] = useState<{ data: SurfaceCutData; created: string[] } | null>(null);
   const [moldResult, setMoldResult] = useState<{ data: MoldCutData; created: string[] } | null>(null);
-  const [method, setMethod] = useState<'mold' | 'incise'>(kept.method);
+  /** metodo scelto dall'utente; quello usato davvero è `method` (un anello si taglia solo a incisione) */
+  const [chosenMethod, setMethod] = useState<'mold' | 'incise'>(kept.method);
   const [mold, setMold] = useState(kept.mold);
   /** direzione di taglio fissata dalla vista (spazio locale); null = automatica */
   const [customDir, setCustomDir] = useState<Vec3 | null>(() => (kept.customDir && kept.customDir.componentId === selection[0] ? kept.customDir.dir : null));
@@ -91,12 +94,15 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
   const [error, setError] = useState<string | null>(null);
   const c = selection.length === 1 ? components.find((x) => x.id === selection[0]) : undefined;
   useEffect(() => {
-    Object.assign(kept, { method, mold, autoSmooth, smoothLevel, showMold, pin });
+    Object.assign(kept, { method: chosenMethod, mold, autoSmooth, smoothLevel, showMold, pin });
     if (c) kept.customDir = customDir ? { componentId: c.id, dir: customDir } : null;
-  }, [method, mold, autoSmooth, smoothLevel, showMold, pin, customDir, c?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [chosenMethod, mold, autoSmooth, smoothLevel, showMold, pin, customDir, c?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!editor || editor.viewer !== ctx.viewer) editor = new SurfacePathEditor(ctx.viewer);
   const ed = editor;
+  // lo stampo estrude il contorno lungo la direzione di taglio: con un anello attorno a un braccio
+  // attraversava il busto fino all'altro braccio, senza staccare l'arto
+  const method = ed.fromRing ? 'incise' : chosenMethod;
   ed.autoSmooth = autoSmooth ? smoothLevel : null;
 
   useEffect(() => {
@@ -287,7 +293,7 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
   const savePath = () => {
     if (!c || ed.points.length < 2) return;
     const name = `Percorso ${saved.filter((p) => p.componentId === c.id).length + 1}`;
-    const entry: SavedPath = { id: newId('p'), name, componentId: c.id, points: ed.points, closed: ed.closed };
+    const entry: SavedPath = { id: newId('p'), name, componentId: c.id, points: ed.points, closed: ed.closed, ...(ed.fromRing ? { ring: true } : {}) };
     sceneStore.commit(`Salva percorso: ${name}`, (doc) => ({ ...doc, extras: { ...doc.extras, surfacePaths: [...saved, entry] } }));
   };
   const deletePath = (id: string) =>
@@ -516,7 +522,7 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
             {ed.mode === 'draw' && 'Click = punto · click+trascina = mano libera · click sul primo punto (verde) = chiudi. '}
             {ed.mode === 'edit' && 'Trascina un punto · Alt+click elimina · click sulla superficie inserisce un punto. '}
             {ed.mode === 'circle' && 'Click sul centro (es. un occhio) e trascina per il raggio: contorno liscio anche su superfici irregolari. Poi trascina la maniglia bianca al centro per spostarlo e quella arancione sul bordo per allargarlo o restringerlo. '}
-            {ed.mode === 'ring' && 'Click su un braccio, una gamba, un dito o il collo: il percorso gira da solo attorno all\'arto passando per il punto cliccato, anche sul lato nascosto verso il corpo. Per staccarlo all\'attaccatura (es. dalla spalla) clicca proprio dove l\'arto si unisce al corpo e, se l\'anello non è di traverso, usa Altro orientamento. Click in un altro punto per spostarlo; poi Esegui taglio (Incisione stacca tutto l\'arto). '}
+            {ed.mode === 'ring' && 'Click su un braccio, una gamba, un dito o il collo: il percorso gira da solo attorno all\'arto passando per il punto cliccato, anche sul lato nascosto verso il corpo. Per staccarlo all\'attaccatura (es. dalla spalla) clicca proprio dove l\'arto si unisce al corpo e, se l\'anello non è di traverso, usa Altro orientamento. Click in un altro punto per spostarlo; poi Esegui taglio: si stacca tutto l\'arto. '}
             {ed.mode !== 'navigate' ? 'Tasto destro = ruota (Shift+destro = sposta) per raggiungere le zone nascoste.' : 'Sinistro = ruota, destro = sposta.'}
           </p>
           {ed.mode === 'ring' && ed.ringError && <p className="hint warn">{ed.ringError}</p>}
@@ -690,7 +696,7 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
               <span>
                 {p.name} · {p.points.length} punti · {p.closed ? 'chiuso' : 'aperto'}
               </span>
-              <button className="btn" onClick={() => ed.setPoints(p.points, p.closed)}>
+              <button className="btn" onClick={() => ed.setPoints(p.points, p.closed, !!p.ring)}>
                 Modifica
               </button>
               <button className="btn" onClick={() => deletePath(p.id)}>
@@ -705,13 +711,14 @@ function SurfaceCutPanel({ ctx }: { ctx: ToolContext }) {
           </div>
           <h3>Taglio</h3>
           <div className="segmented small" role="radiogroup">
-            <button role="radio" aria-checked={method === 'mold'} className={method === 'mold' ? 'on' : ''} onClick={() => setMethod('mold')} title="Il contorno viene estruso come uno stampino: bordo netto, profondità, svasatura, smusso e gioco regolabili">
+            <button role="radio" aria-checked={method === 'mold'} className={method === 'mold' ? 'on' : ''} disabled={ed.fromRing} onClick={() => setMethod('mold')} title={ed.fromRing ? 'Non disponibile per un anello: lo stampo attraverserebbe il corpo invece di staccare l\'arto' : "Il contorno viene estruso come uno stampino: bordo netto, profondità, svasatura, smusso e gioco regolabili"}>
               Stampo (consigliato)
             </button>
             <button role="radio" aria-checked={method === 'incise'} className={method === 'incise' ? 'on' : ''} onClick={() => setMethod('incise')} title="Il percorso viene inciso sulla superficie e chiuso da una faccia di taglio (metodo precedente)">
               Incisione
             </button>
           </div>
+          {ed.fromRing && <p className="hint">Anello: si taglia con l'Incisione, che stacca tutto l'arto oltre l'anello. Lo Stampo torna disponibile con un altro contorno.</p>}
           {method === 'mold' && (
             <>
               <p className="hint">

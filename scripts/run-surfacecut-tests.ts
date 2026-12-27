@@ -15,6 +15,7 @@ import type { SurfaceCutData } from '../src/model/surfaceCutOps';
 import { densifyPath, smoothPath } from '../src/path/pathOps';
 import { circleAt, CONTOUR_LEVELS, fitShape, shapePath, smoothContour, type PathShape } from '../src/path/pathShapes';
 import { limbRingAt, shiftRing } from '../src/path/limbRing';
+import { SurfacePathEditor } from '../src/app/tools/surfacePathEditor';
 import { createSurfaceQuery, type SurfaceQuery } from '../src/path/surfaceQuery';
 import { ringByRays, TEST_CASES } from '../src/testing/testCases';
 import { assert, loadModel, Suite } from './lib/harness';
@@ -546,6 +547,52 @@ await T.step('anello automatico attorno all\'arto (1.12.0): dal clic sul braccio
     assert(Math.abs(dd - 0.5) < 1e-6, `${name}: spostamento ${dd}`);
   }
   return out.join(' · ');
+});
+
+await T.step('anello con le opzioni dell\'interfaccia (fondo piatto): stacca il braccio e non arriva al busto né all\'altro braccio', async () => {
+  const out: string[] = [];
+  // lato = segno di x del braccio cliccato; il pezzo deve restare tutto da quel lato
+  for (const [name, o, side] of [['pende', [27, -100, 70], 1], ['alzato', [-27, -100, 88], -1]] as [string, Vec3, number][]) {
+    const ring = limbRingAt(qStd.raycast(o, [0, 1, 0], 500)!, [0, -1, 0], qStd)!;
+    const r = await cut(std, densifyPath(ring.points, true, qStd, undefined, 'segment'), true);
+    assert(r.ok, `${name}: ${r.ok ? '' : r.message}`);
+    assert(r.data.analyses.every(solid), `${name}: parti non valide`);
+    const extent = (P: ArrayLike<number>) => {
+      let min = Infinity, max = -Infinity;
+      for (let i = 0; i < P.length; i += 3) (min = Math.min(min, P[i] * side)), (max = Math.max(max, P[i] * side));
+      return { min, max };
+    };
+    const piece = extent(r.out.geometries[0].mesh.positions), whole = extent(std.mesh.positions);
+    assert(piece.min > 10, `${name}: il pezzo arriva a ${piece.min.toFixed(1)} mm dal centro del busto`);
+    assert(Math.abs(piece.max - whole.max) < 1e-3, `${name}: manca l'estremità del braccio`);
+    out.push(`${name}: da ${piece.min.toFixed(1)} a ${piece.max.toFixed(1)} mm`);
+  }
+  return out.join(' · ');
+});
+
+await T.step('SurfacePathEditor.fromRing: resta con ritocchi, annulla/ripeti e percorsi salvati; si azzera con un altro contorno', async () => {
+  // senza componente collegato update() non disegna: basta un viewer minimo
+  const ed = new SurfacePathEditor({} as never);
+  const ring = limbRingAt(qStd.raycast([27, -100, 70], [0, 1, 0], 500)!, [0, -1, 0], qStd)!;
+  ed.query = qStd;
+  (ed as unknown as { ringOptions: unknown[] }).ringOptions = [ring];
+  (ed as unknown as { applyRing(i: number): void }).applyRing(0);
+  const state = () => (ed.fromRing ? `anello ${ed.ringCount}` : 'libero');
+  assert(state() === 'anello 1', 'anello non riconosciuto');
+  ed.smooth();
+  assert(state() === 'anello 0', 'perso dopo un ritocco');
+  const pts = ed.points;
+  ed.clear();
+  assert(state() === 'libero', 'non azzerato con Cancella');
+  ed.undo();
+  assert(state().startsWith('anello'), 'perso con Annulla');
+  ed.redo();
+  assert(state() === 'libero', 'non azzerato con Ripeti');
+  ed.setPoints(pts, true, true);
+  assert(state().startsWith('anello'), 'perso dal percorso salvato');
+  ed.setPoints(pts, true);
+  assert(state() === 'libero', 'contorno normale segnato come anello');
+  return 'ok';
 });
 
 T.finish('surfacecut-results.json');

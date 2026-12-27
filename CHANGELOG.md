@@ -15,6 +15,11 @@ e l'agente li applica uno dopo l'altro. Voci: **Aggiunto**, **Modificato**, **Co
 
 ## [Non rilasciato]
 
+### Corretto
+- Modalità **Anello**: con il metodo *Stampo* (quello predefinito) il taglio attraversava il corpo fino all'altro
+  braccio invece di staccare l'arto. Ora un anello viene sempre tagliato con l'*Incisione*, anche se ne ritocchi i
+  punti o lo riprendi dai percorsi salvati; per gli altri contorni resta il metodo scelto.
+
 ## [1.12.0] – 2026-12-26
 
 ### Aggiunto
