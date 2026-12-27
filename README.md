@@ -5,7 +5,7 @@ planari e lungo la superficie, incastri, componenti e colori, esportazione per l
 **Tutta l'elaborazione avviene nel browser** (Web Worker + WebAssembly): i modelli non vengono mai
 inviati al server.
 
-**Versione 1.1.0** – Fasi 0–10 completate, aggiornamenti da GitHub; in preparazione la 1.2.0 (colori per lo slicer, incastri automatici). Rapporti per fase in `docs/PHASE-*-REPORT.md`.
+**Versione 1.12.1** – Fasi 0–10 completate, aggiornamenti da GitHub, colori per lo slicer, taglio a stampo, anello automatico attorno agli arti. Novità di ogni versione in `CHANGELOG.md`. Rapporti per fase in `docs/PHASE-*-REPORT.md`.
 
 ## Funzionalità
 - **Importazione** STL, OBJ, 3MF (componenti, trasformazioni, unità, materiali e colori; pittura multicolore di Bambu Studio, OrcaSlicer e PrusaSlicer); unità a scelta per STL/OBJ.
